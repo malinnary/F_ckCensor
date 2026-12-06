@@ -66,7 +66,7 @@ fn excellent_quality_opens_flac_and_falls_back_to_playable_mp3() {
             }
         });
         let track = crate::api::parse_track(&serde_json::json!({"id": 7, "title": "track"})).unwrap();
-        let (_, mut decoder, label) = load_track(&api, &track, 0).unwrap();
+        let (_, mut decoder, label, _) = load_track(&api, &track, 0).unwrap();
         assert_eq!(label, expected);
         assert!(decoder.next().is_some());
         let requests = worker.join().unwrap();
@@ -85,7 +85,7 @@ fn superseded_prefetch_starts_a_new_worker() {
     engine.api = Some(Api::local_server(format!("http://{}", server.local_addr().unwrap())));
     let track = crate::api::parse_track(&serde_json::json!({"id": 7, "title": "track"})).unwrap();
     let key = PrefetchKey::current(&track.id);
-    engine.prefetching = Some(PrefetchKey { id: key.id.clone(), quality: key.quality.wrapping_add(1) });
+    engine.prefetching = Some(PrefetchKey { catalog_revision: key.catalog_revision, id: key.id.clone(), quality: key.quality.wrapping_add(1) });
     engine.q.queue.push_back(track);
     engine.sh().duration = 10.0;
     engine.prefetch_next();
@@ -119,7 +119,7 @@ fn changing_quality_discards_ready_and_inflight_prefetch() {
     let mut engine = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
     let track = crate::api::parse_track(&serde_json::json!({"id": 7, "title": "track"})).unwrap();
     let buf = Buf::from_bytes(include_bytes!("../../../tests/fixtures/silence.mp3"));
-    let audio = || (buf.clone(), Decoded::open(buf.reader()).unwrap(), "MP3".into());
+    let audio = || (buf.clone(), Decoded::open(buf.reader()).unwrap(), "MP3".into(), String::new());
     let mut key = PrefetchKey::current(&track.id);
     key.quality = key.quality.wrapping_add(1);
     engine.q.queue.push_back(track.clone());
@@ -344,4 +344,12 @@ fn stream_and_decode() {
     let dec = Decoded::open(Cursor::new(bytes)).expect("decode");
     let samples = dec.take(44100).count();
     assert!(samples > 1000);
+}
+
+#[test]
+fn changed_catalog_invalidates_prefetched_audio() {
+    let mut key = PrefetchKey::current("7");
+    assert!(key.matches("7"));
+    key.catalog_revision = key.catalog_revision.wrapping_sub(1);
+    assert!(!key.matches("7"));
 }

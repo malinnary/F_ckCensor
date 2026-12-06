@@ -2,6 +2,7 @@
 
 import { Cover, Icon, ScrollBar } from "widgets.slint";
 import { App, T } from "state.slint";
+import { FkcSettings } from "fkc.slint";
 import { Classic, ClassicLabel, CIcons, Combo, PageTitle } from "classic_base.slint";
 
 component Heading inherits ClassicLabel {
@@ -226,6 +227,8 @@ export component ClassicSettings inherits Rectangle {
             y: 183.2px;
             width: root.content-w;
             alignment: start;
+            FkcSettings { max-width: 482px; }
+            Rectangle { height: 32px; }
             Rectangle {
                 height: max(first.preferred-height, root.narrow ? second.y + second.preferred-height : second.preferred-height);
                 first := VerticalLayout {

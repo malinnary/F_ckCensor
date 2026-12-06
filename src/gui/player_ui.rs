@@ -12,7 +12,7 @@ use yamusic_core::fmt::mmss;
 use yamusic_core::player::{After, Cmd, ListKind, Player, Repeat, Source, Status};
 use yamusic_core::player::trailer::{Tick, Trailer};
 
-use super::{with_ctx, App, CTX, Ctx, Icons, Page};
+use super::{FkcSource, with_ctx, App, CTX, Ctx, Icons, Page};
 use super::shell::notifier;
 
 thread_local! {
@@ -107,6 +107,15 @@ impl Ctx {
                 self.toast(e.clone());
             }
         }
+        let rev = yamusic_core::fkc::revision() as i32;
+        if app.get_fkc_revision() != rev {
+            app.set_fkc_revision(rev);
+            let rows = yamusic_core::fkc::source_rows().into_iter().map(|(name, enabled, status)| FkcSource { name: name.into(), enabled, status: status.into() }).collect::<Vec<_>>();
+            app.set_fkc_sources(ModelRc::new(VecModel::from(rows)));
+            if let Some(net) = self.st.borrow().net.clone() { net.catalog_changed(); }
+            self.refresh();
+        }
+        app.set_fkc_current_source(s.fkc_source.clone().into());
         if app.get_page() == Page::Settings {
             app.set_discord_status(self.platform.discord_status().into());
         }

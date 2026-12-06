@@ -7,3 +7,5 @@ pub mod data;
 pub mod fmt;
 pub mod player;
 pub mod update;
+
+pub mod fkc;

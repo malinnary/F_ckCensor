@@ -97,6 +97,7 @@ pub struct Shared {
     pub resumed: bool,
     /// Формат играющего файла: «MP3 320», «AAC».
     pub format: String,
+    pub fkc_source: String,
     /// Сколько прослушиваний принял сервер: по нему обновляется история.
     pub plays_sent: u64,
 }
@@ -144,21 +145,22 @@ pub enum Cmd {
 
 #[derive(Clone, PartialEq, Eq)]
 struct PrefetchKey {
+    catalog_revision: u64,
     id: String,
     quality: u8,
 }
 
 impl PrefetchKey {
     fn current(id: &str) -> Self {
-        Self { id: id.to_owned(), quality: crate::api::QUALITY.load(std::sync::atomic::Ordering::Relaxed) }
+        Self { catalog_revision: crate::fkc::revision(), id: id.to_owned(), quality: crate::api::QUALITY.load(std::sync::atomic::Ordering::Relaxed) }
     }
 
     fn matches(&self, id: &str) -> bool {
-        self.id == id && self.quality == crate::api::QUALITY.load(std::sync::atomic::Ordering::Relaxed)
+        self.id == id && self.catalog_revision == crate::fkc::revision() && self.quality == crate::api::QUALITY.load(std::sync::atomic::Ordering::Relaxed)
     }
 }
 
-type Audio = (Arc<Buf>, Decoded, String);
+type Audio = (Arc<Buf>, Decoded, String, String);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Reaction {

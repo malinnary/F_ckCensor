@@ -1,3 +1,4 @@
+import { FkcBadge } from "fkc.slint";
 // Классические «Главное» и «Подкасты и книги»: блоки лендинга по разметке LandingsStyles.
 
 import { Icons, Icon, Cover, Shimmer, ScrollBar, ArtistLinks } from "widgets.slint";
@@ -480,6 +481,7 @@ export component FeedTrack inherits Rectangle {
             font-size: 14px;
             color: Classic.gray;
         }
+        if item.fkc-source != "": FkcBadge { source: item.fkc-source; }
         if item.explicit: Rectangle {
             width: 19px;
             ExplicitMark { x: 8px; }

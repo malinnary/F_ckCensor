@@ -5,7 +5,7 @@ use hmac::{Hmac, Mac};
 use md5::{Digest, Md5};
 use reqwest::blocking::{Client, RequestBuilder};
 use reqwest::Method;
-use serde_json::Value;
+use serde_json::{json, Value};
 use sha2::Sha256;
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -202,6 +202,7 @@ fn pick_variant(arr: &[Value], quality: u8) -> Option<&Value> {
 
 /// Прямая ссылка на аудио и его формат («MP3 320»).
 pub struct StreamUrl {
+    pub fkc_source: String,
     pub url: String,
     pub format: String,
     again: Again,
@@ -210,6 +211,7 @@ pub struct StreamUrl {
 impl StreamUrl {
     pub(crate) fn expects_flac(&self) -> bool {
         let codec = match &self.again {
+            Again::Replacement => return false,
             Again::Variant(key) => &key.codec,
             Again::File { codec, .. } => codec,
         };
@@ -218,6 +220,7 @@ impl StreamUrl {
 }
 
 enum Again {
+    Replacement,
     /// Тот же вариант download-info.
     Variant(VariantKey),
     /// get-file-info с тем же качеством и одним кодеком.
@@ -327,14 +330,34 @@ impl Api {
         Ok(v.get("result").cloned().unwrap_or(Value::Null))
     }
 
+    fn catalog_response(&self, path: &str, response: Res<Value>) -> Res<Value> {
+        let parts: Vec<_> = path.split('?').next().unwrap_or(path).trim_matches('/').split('/').collect();
+        let seed = match response {
+            Ok(v) => v,
+            Err(e) if e.starts_with("HTTP 404") && parts.len() == 3 &&
+                ((parts[0] == "artists" && parts[2] == "info") || (parts[0] == "albums" && parts[2] == "with-tracks")) => Value::Null,
+            Err(e) => return Err(e),
+        };
+        if parts.len() == 3 && parts[0] == "artists" && parts[2] == "info" {
+            let a = crate::fkc::artist_value(parts[1], seed.get("artist").unwrap_or(&Value::Null));
+            if a.get("name").is_some() { let mut out = if seed.is_object() { seed } else { json!({}) }; out["artist"] = a; return Ok(out); }
+        }
+        if parts.len() == 3 && parts[0] == "albums" && parts[2] == "with-tracks" {
+            let a = crate::fkc::album_value(parts[1], &seed);
+            if a.get("title").is_some() { return Ok(a); }
+        }
+        if seed.is_null() { return Err("HTTP 404: в базе нет метаданных этой записи".into()); }
+        Ok(seed)
+    }
+
     pub(super) fn get(&self, path: &str, query: &[(&str, &str)]) -> Res<Value> {
-        self.send(self.req(Method::GET, path).query(query))
+        self.catalog_response(path, self.send(self.req(Method::GET, path).query(query)))
     }
 
     /// Блоки лендингов отвечают так же, как официальному приложению для Windows.
     #[cfg(not(target_os = "android"))]
     pub fn get_raw(&self, path: &str) -> Res<Value> {
-        self.send_raw(self.desktop_req(Method::GET, path))
+        self.catalog_response(path, self.send_raw(self.desktop_req(Method::GET, path)))
     }
 
     /// На телефоне блоки как у мобильного клиента: сервер собирает страницы по его версии.
@@ -397,10 +420,13 @@ impl Api {
 
     /// Что играть и его формат («FLAC», «MP3 320»). При «Превосходном» качестве — lossless.
     pub(crate) fn stream_url(&self, track_id: &str, quality: u8) -> Res<StreamUrl> {
+        if let Some(r) = crate::fkc::replacement(track_id) {
+            return Ok(StreamUrl { url: r.url, fkc_source: r.source, format: "MP3 · F_ckCensor".into(), again: Again::Replacement });
+        }
         if quality == 0 {
             match self.file_info(track_id, "lossless", "flac-mp4,flac") {
                 Ok((codec, url)) if codec.starts_with("flac") => {
-                    return Ok(StreamUrl { url, format: "FLAC".into(), again: Again::File { quality: "lossless", codec } });
+                    return Ok(StreamUrl { url, fkc_source: String::new(), format: "FLAC".into(), again: Again::File { quality: "lossless", codec } });
                 }
                 Ok(_) => {}
                 Err(e) => crate::config::log(format!("flac {track_id}: {e}")),
@@ -411,11 +437,15 @@ impl Api {
 
     /// Прямая ссылка на mp3 и его формат («MP3 320»): сначала download-info, потом get-file-info.
     pub(crate) fn mp3_url(&self, track_id: &str, quality: u8) -> Res<StreamUrl> {
+        if let Some(r) = crate::fkc::replacement(track_id) {
+            return Ok(StreamUrl { url: r.url, fkc_source: r.source, format: "MP3 · F_ckCensor".into(), again: Again::Replacement });
+        }
         match self.stream_url_legacy(track_id, quality) {
             Ok(u) => Ok(u),
             Err(e1) => self
                 .file_info(track_id, "nq", "mp3,aac,he-aac")
                 .map(|(codec, url)| StreamUrl {
+                    fkc_source: String::new(),
                     format: codec.replace("he-", "HE-").to_uppercase(),
                     url,
                     again: Again::File { quality: "nq", codec },
@@ -427,6 +457,7 @@ impl Api {
     /// Новая подпись того же файла, что у `link`.
     pub fn stream_again(&self, track_id: &str, link: &StreamUrl) -> Res<String> {
         match &link.again {
+            Again::Replacement => Ok(link.url.clone()),
             Again::Variant(key) => {
                 let v = self.get(&format!("/tracks/{track_id}/download-info"), &[])?;
                 let arr = v.as_array().ok_or("пустой download-info")?;
@@ -447,6 +478,7 @@ impl Api {
 
     /// Lossless без шифрования есть только как FLAC в MP4. None — у трека нет FLAC.
     pub fn flac_url(&self, track_id: &str) -> Res<Option<String>> {
+        if crate::fkc::replacement(track_id).is_some() { return Ok(None); }
         let (codec, url) = self.file_info(track_id, "lossless", "flac-mp4,flac")?;
         Ok(codec.starts_with("flac").then_some(url))
     }
@@ -462,7 +494,7 @@ impl Api {
             kbps => format!("{codec} {kbps}"),
         };
         let info_url = pick.get("downloadInfoUrl").and_then(|u| u.as_str()).ok_or("нет downloadInfoUrl")?;
-        Ok(StreamUrl { url: self.mp3_from_info(info_url)?, format, again: Again::Variant(key) })
+        Ok(StreamUrl { url: self.mp3_from_info(info_url)?, fkc_source: String::new(), format, again: Again::Variant(key) })
     }
 
     /// XML одного варианта download-info → прямая ссылка.
@@ -534,6 +566,7 @@ impl Api {
 
     /// Открыть аудио с байта `from` с таймаутом `STREAM_TIMEOUT`.
     pub fn open_from(&self, url: &str, from: u64) -> Res<reqwest::blocking::Response> {
+        if crate::fkc::safe_audio_url(url) { return crate::fkc::open(url, from); }
         let mut req = self.http.get(url).header(reqwest::header::ACCEPT_ENCODING, "identity").timeout(STREAM_TIMEOUT);
         if from > 0 {
             req = req.header(reqwest::header::RANGE, format!("bytes={from}-"));
@@ -636,5 +669,17 @@ mod tests {
         assert!(url.starts_with("https://storage.mds.yandex.net/get-mp3/"), "{url}");
         assert!(url.ends_with("/1700000000/x/y"), "{url}");
         assert_eq!(url, direct_mp3(xml).unwrap());
+    }
+}
+
+#[cfg(test)]
+mod fkc_regression {
+    use super::*;
+    #[test]
+    fn replacement_resume_keeps_exact_file_even_after_catalog_update() {
+        let api = Api::local_server("http://127.0.0.1:1".into());
+        let link = StreamUrl { url:"https://raw.githubusercontent.com/malinnary/FkCData/refs/heads/community/tracks/42?v=original".into(), format:"MP3 · F_ckCensor".into(), fkc_source: String::new(), again:Again::Replacement };
+        assert!(!link.expects_flac());
+        assert_eq!(api.stream_again("42", &link).unwrap(), link.url);
     }
 }

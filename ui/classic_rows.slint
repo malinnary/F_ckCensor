@@ -1,3 +1,4 @@
+import { FkcBadge } from "fkc.slint";
 // Строки треков классического интерфейса и шапка колонок (шаблоны Tracks из разметки 4.54).
 
 import { Cover, Icon, ArtistLinks } from "widgets.slint";
@@ -174,6 +175,7 @@ export component ClassicTrack inherits Rectangle {
             font-size: 14px;
             color: Classic.gray;
         }
+        if root.item.fkc-source != "": FkcBadge { source: root.item.fkc-source; }
         if root.item.explicit: Rectangle {
             width: 19px;
             ExplicitMark { x: 8px; }

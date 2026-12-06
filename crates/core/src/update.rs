@@ -31,7 +31,10 @@ pub struct Release {
 
 /// Страница GitHub со всеми изменениями между запущенной версией и новой.
 pub fn changes_url(app: AppInfo<'_>, version: &str) -> String {
-    format!("{}/compare/v{}...v{version}", app.repository, app.version)
+    let current = if app.repository.trim_end_matches('/') == "https://github.com/SpolzerMod/yamusic-rs" {
+        app.version.split('+').next().unwrap_or(app.version)
+    } else { app.version };
+    format!("{}/compare/v{current}...v{version}", app.repository)
 }
 
 /// HTTP-клиент с обязательным для GitHub API заголовком User-Agent.
@@ -45,9 +48,16 @@ pub fn http_client(app: AppInfo<'_>) -> Result<reqwest::blocking::Client, String
 }
 
 /// «v1.2.3» / «1.2.3» → (1, 2, 3). Пре-релизы (`/releases/latest` их и так не отдаёт) не нужны.
-fn parse_version(s: &str) -> Option<(u32, u32, u32)> {
-    let mut it = s.trim().trim_start_matches('v').split(['.', '-']).map(|p| p.parse::<u32>());
-    Some((it.next()?.ok()?, it.next()?.ok()?, it.next().unwrap_or(Ok(0)).ok()?))
+fn parse_version(s: &str) -> Option<(u32, u32, u32, u32)> {
+    let raw = s.trim().trim_start_matches('v');
+    let (base, metadata) = raw.split_once('+').unwrap_or((raw, ""));
+    let mut parts = base.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch = parts.next().unwrap_or("0").parse().ok()?;
+    if parts.next().is_some() { return None; }
+    let revision = if let Some(value) = metadata.strip_prefix("fkc.") { value.parse().ok()? } else { 0 };
+    Some((major, minor, patch, revision))
 }
 
 fn unix_now() -> u64 {
@@ -142,10 +152,21 @@ mod tests {
 
     #[test]
     fn versions() {
-        assert_eq!(parse_version("v0.2.0"), Some((0, 2, 0)));
-        assert_eq!(parse_version("1.10"), Some((1, 10, 0)));
+        assert_eq!(parse_version("v0.2.0"), Some((0, 2, 0, 0)));
+        assert_eq!(parse_version("1.10"), Some((1, 10, 0, 0)));
         assert!(parse_version("v0.10.0") > parse_version("0.9.9"));
         assert_eq!(parse_version("latest"), None);
+        assert_eq!(parse_version("1.2.0+fkc.1"), Some((1,2,0,1)));
+        assert!(parse_version("1.2.0+fkc.1") > parse_version("v1.2.0"));
+        assert!(parse_version("1.2.0+fkc.2") > parse_version("1.2.0+fkc.1"));
+        assert!(parse_version("1.2.1") > parse_version("1.2.0+fkc.99"));
+        assert_eq!(parse_version("1.2.0+fkc.bad"),None);
+    }
+
+    #[test]
+    fn upstream_changes_use_the_real_base_tag() {
+        let app = AppInfo { name:"yamusic-rs", version:"1.2.0+fkc.1", repository:"https://github.com/SpolzerMod/yamusic-rs" };
+        assert_eq!(changes_url(app,"1.2.1"),"https://github.com/SpolzerMod/yamusic-rs/compare/v1.2.0...v1.2.1");
     }
 
     #[test]

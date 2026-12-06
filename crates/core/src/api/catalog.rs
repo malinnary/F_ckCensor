@@ -1,7 +1,7 @@
 //! Каталог: альбомы, исполнители, чарт, поиск, лирика, сведения о треках и подкасты.
 
 use reqwest::Method;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::OnceLock;
@@ -103,7 +103,9 @@ impl Api {
     pub fn artist_full(&self, id: &str) -> Res<ArtistFull> {
         let info = self.get_raw(&format!("/artists/{id}/info"))?;
         let a = info.get("artist").and_then(parse_artist).ok_or("нет данных об исполнителе")?;
-        let tracks = self.get_raw(&format!("/artists/{id}/tracks")).unwrap_or_default();
+        let tracks = self.get_raw(&format!("/artists/{id}/tracks")).ok()
+            .and_then(|v| v.get("tracks").and_then(Value::as_array).cloned()).unwrap_or_default();
+        let tracks = self.catalog_artist_tracks(id, tracks.iter().filter_map(parse_track).collect());
         let fam = self.get_raw(&format!("/artists/{id}/familiar-you/info?withWaveInfo=true&withCollectionInfo=true")).unwrap_or_default();
         let block = |b: &str| cards(&self.get_raw(&format!("/artists/{id}/blocks/{b}")).unwrap_or_default());
         // Сервер отдаёт альбомы вперемешку, у оригинала новые идут первыми (#52).
@@ -111,18 +113,26 @@ impl Api {
             v.sort_by_key(|c| std::cmp::Reverse(c.year.get(..4).and_then(|y| y.parse::<u32>().ok()).unwrap_or(0)));
             v
         };
+        let catalog_albums = self.catalog_artist_albums(id, Vec::new());
+        let with_catalog = |mut cards: Vec<Card>, studio: bool| {
+            for card in &catalog_albums {
+                if studio && matches!(card.kind.as_str(), "single" | "compilation") { continue; }
+                if !cards.iter().any(|c| c.target == card.target) { cards.push(card.clone()); }
+            }
+            cards
+        };
         Ok(ArtistFull {
             id: a.id.clone(),
             name: a.name.clone(),
             cover: a.cover.clone(),
             color: a.color,
             listeners: info.pointer("/stats/lastMonthListeners").and_then(|x| x.as_u64()),
-            popular: tracks.get("tracks").and_then(|t| t.as_array()).map(|a| a.iter().filter_map(parse_track).take(if CLASSIC.load(Ordering::Relaxed) { 10 } else { 5 }).collect()).unwrap_or_default(),
+            popular: tracks.into_iter().take(if CLASSIC.load(Ordering::Relaxed) { 10 } else { 5 }).collect(),
             familiar_tracks: fam.pointer("/collection/trackCount").and_then(|x| x.as_u64()).unwrap_or(0)
                 + fam.pointer("/wave/trackCount").and_then(|x| x.as_u64()).unwrap_or(0),
             familiar_albums: fam.pointer("/collection/albumCount").and_then(|x| x.as_u64()).unwrap_or(0),
-            studio: by_year(block("artist-studio-albums")),
-            albums: by_year(block("artist-albums")),
+            studio: by_year(with_catalog(block("artist-studio-albums"), true)),
+            albums: by_year(with_catalog(block("artist-albums"), false)),
             playlists: block("artist-playlists"),
             compilations: block("artist-compilations"),
             similar: block("similar-artists"),
@@ -216,8 +226,10 @@ impl Api {
 
     /// Все альбомы исполнителя: discography-albums, direct-albums или also-albums.
     pub fn artist_albums(&self, id: &str, path: &str) -> Res<Vec<Card>> {
-        let v = self.get_raw(&format!("/artists/{id}/{path}?page=0&page-size=200&sort-by=year"))?;
-        Ok(v.get("albums").and_then(|a| a.as_array()).map(|a| a.iter().filter_map(parse_album).map(|a| album_card(&a)).collect()).unwrap_or_default())
+        let v = self.get_raw(&format!("/artists/{id}/{path}?page=0&page-size=200&sort-by=year"))
+            .or_else(|e| if e.starts_with("HTTP 404") && !crate::fkc::artist_releases(id, "albums").is_empty() { Ok(json!({"albums":[]})) } else { Err(e) })?;
+        let cards = v.get("albums").and_then(|a| a.as_array()).map(|a| a.iter().filter_map(parse_album).map(|a| album_card(&a)).collect()).unwrap_or_default();
+        Ok(self.catalog_artist_albums(id, cards))
     }
 
     pub fn label_albums(&self, id: &str, limit: usize, by_popularity: bool) -> Res<Vec<Card>> {
@@ -256,25 +268,70 @@ impl Api {
         Ok((a, info.pointer("/stats/lastMonthListeners").and_then(|x| x.as_u64())))
     }
 
-    pub fn tracks(&self, ids: &[String]) -> Res<Vec<Track>> {
-        let mut out = Vec::with_capacity(ids.len());
+    fn track_values(&self, ids: &[String]) -> Res<Vec<Value>> {
+        let mut out = Vec::new();
         for chunk in ids.chunks(250) {
-            let v = self.send(self.req(Method::POST, "/tracks").form(&[("track-ids", chunk.join(","))]))?;
-            if let Some(a) = v.as_array() {
-                out.extend(a.iter().filter_map(parse_track));
-            }
+            let local: Vec<_> = chunk.iter().map(|id| {
+                let sid = id.split(':').next().unwrap_or(id);
+                crate::fkc::patch_track(&json!({"id":sid,"available":false}))
+            }).collect();
+            let values = crate::fkc::lookup::values(chunk, &local, |ids| {
+                self.send(self.req(Method::POST, "/tracks").form(&[("track-ids", ids.join(","))]))
+            })?;
+            out.extend(values.iter().map(crate::fkc::patch_track));
         }
         Ok(out)
+    }
+    fn catalog_artist_tracks(&self, id: &str, mut tracks: Vec<Track>) -> Vec<Track> {
+        let releases = crate::fkc::artist_releases(id, "tracks");
+        let ids: Vec<_> = releases.iter().filter(|(id, _)| !tracks.iter().any(|t| t.id == *id)).map(|(id, _)| id.clone()).collect();
+        let mut extra = self.tracks(&ids).unwrap_or_default();
+        for (id, index) in releases {
+            let t = tracks.iter().position(|t| t.id == id).map(|i| tracks.remove(i))
+                .or_else(|| extra.iter().position(|t| t.id == id).map(|i| extra.remove(i)));
+            if let Some(t) = t {
+                let i = index.filter(|i| *i >= 0).map(|i| (i as usize).min(tracks.len())).unwrap_or(tracks.len());
+                tracks.insert(i, t);
+            }
+        }
+        tracks
+    }
+    fn catalog_artist_albums(&self, id: &str, mut cards: Vec<Card>) -> Vec<Card> {
+        for (aid, index) in crate::fkc::artist_releases(id, "albums") {
+            if cards.iter().any(|c| c.target == format!("album:{aid}")) { continue; }
+            // Сначала серверные сведения: многие базы содержат только трек-лист.
+            let seed = self.get(&format!("/albums/{aid}/with-tracks"), &[]).unwrap_or(Value::Null);
+            let v = crate::fkc::album_value(&aid, &seed);
+            if let Some(a) = parse_album(&v) {
+                let i = index.filter(|i| *i >= 0).map(|i| (i as usize).min(cards.len())).unwrap_or(cards.len());
+                cards.insert(i, album_card(&a));
+            }
+        }
+        cards
+    }
+
+    pub fn tracks(&self, ids: &[String]) -> Res<Vec<Track>> {
+        Ok(self.track_values(ids)?.iter().filter_map(parse_track).collect())
     }
 
     pub fn search(&self, text: &str, kind: &str) -> Res<Search> {
         let v = self.get("/search", &[("text", text), ("type", kind), ("page", "0"), ("nocorrect", "false")])?;
-        Ok(Search {
+        let mut out = Search {
             tracks: results(&v, "tracks", parse_track),
             artists: results(&v, "artists", parse_artist),
             albums: results(&v, "albums", parse_album),
             playlists: results(&v, "playlists", parse_playlist),
-        })
+        };
+        for t in crate::fkc::search_values(text, "tracks").iter().filter_map(parse_track) {
+            if !out.tracks.iter().any(|x| x.id == t.id) { out.tracks.push(t); }
+        }
+        for a in crate::fkc::search_values(text, "albums").iter().filter_map(parse_album) {
+            if !out.albums.iter().any(|x| x.id == a.id) { out.albums.push(a); }
+        }
+        for a in crate::fkc::search_values(text, "artists").iter().filter_map(parse_artist) {
+            if !out.artists.iter().any(|x| x.id == a.id) { out.artists.push(a); }
+        }
+        Ok(out)
     }
 
     /// Подсказки поиска: лучший результат и варианты запроса.
@@ -333,16 +390,41 @@ impl Api {
     }
 
     pub fn artist_tracks(&self, id: &str) -> Res<Vec<Track>> {
-        collect_artist_tracks(|page| self.get_raw(&format!("/artists/{id}/tracks?page={page}&page-size=100")))
+        let tracks = collect_artist_tracks(|page| self.get_raw(&format!("/artists/{id}/tracks?page={page}&page-size=100")))
+            .or_else(|e| if e.starts_with("HTTP 404") { Ok(Vec::new()) } else { Err(e) })?;
+        Ok(self.catalog_artist_tracks(id, tracks))
     }
 
     pub fn album(&self, id: &str) -> Res<(Album, Vec<Track>)> {
-        let v = self.get(&format!("/albums/{id}/with-tracks"), &[])?;
+        let mut v = self.get(&format!("/albums/{id}/with-tracks"), &[])?;
+        let ids: Vec<String> = v.get("volumes").and_then(Value::as_array).into_iter().flatten()
+            .filter_map(Value::as_array).flatten().filter(|t| t.get("title").is_none())
+            .filter_map(|t| s(t.get("id"))).collect();
+        // Восстановленный трек-лист содержит и обычные ID, о которых база знает
+        // только позицию. Их название/исполнителя получаем штатным batch-запросом.
+        if !ids.is_empty() {
+            let fetched = self.track_values(&ids)?;
+            if let Some(vols) = v.get_mut("volumes").and_then(Value::as_array_mut) {
+                for vol in vols.iter_mut().filter_map(Value::as_array_mut) {
+                    for t in vol {
+                        if t.get("title").is_none() {
+                            if let Some(id) = s(t.get("id")) { if let Some(real) = fetched.iter().find(|r| s(r.get("id")).as_deref() == Some(&id)) { *t = real.clone(); } }
+                        }
+                    }
+                }
+            }
+            v = crate::fkc::album_value(id, &v);
+        }
         let album = parse_album(&v).ok_or("нет данных об альбоме")?;
         Ok((album, album_tracks(&v)))
     }
 
     pub fn lyrics(&self, track_id: &str) -> Res<Lyrics> {
+        if let Ok(Some(text)) = crate::fkc::lyrics(track_id) {
+            let synced = parse_lrc(&text);
+            let lines = if synced.is_empty() { text.lines().map(String::from).collect() } else { Vec::new() };
+            return Ok(Lyrics { synced, text: lines, source: crate::fkc::source_name(track_id), writers: String::new() });
+        }
         let mut out = Lyrics::default();
         for format in ["LRC", "TEXT"] {
             let ts = now().as_secs().to_string();

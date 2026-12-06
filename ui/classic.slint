@@ -1,3 +1,4 @@
+import { FkcBadge } from "fkc.slint";
 // Классический интерфейс: рамка окна, мини-плеер и строка поиска приложения 4.54 из Microsoft Store.
 // Размеры и цвета — из его разметки (MusicApplicationFrameTemplate, MiniPlayerControl, Colors.Dark /
 // Colors.Light). Данные и колбэки — те же, что у основного интерфейса.
@@ -193,7 +194,7 @@ export component ClassicPlayer inherits Rectangle {
                 clicked => { App.open-fullscreen(0); }
             }
         }
-        property <length> limit: max(0px, self.width - root.text-x - 16px - 154px);
+        property <length> limit: max(0px, self.width - root.text-x - 16px - 154px - (App.fkc-current-source != "" ? 24px : 0px));
         property <length> artists-w: App.artist-list.length > 0 ? artists-links.content-width : artists-plain.preferred-width;
         property <length> text-w: min(limit, max(title.preferred-width + (App.track-version != "" ? version.preferred-width : 0px), artists-w));
         title := ClassicLabel {
@@ -212,6 +213,7 @@ export component ClassicPlayer inherits Rectangle {
                 App.open-current-album();
             }
         }
+        if App.fkc-current-source != "": FkcBadge { x: root.text-x + title.width + version.width + 4px; y: 4px; source: App.fkc-current-source; }
         version := ClassicLabel {
             visible: App.track-version != "";
             x: root.text-x + title.width;

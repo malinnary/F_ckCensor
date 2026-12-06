@@ -1,0 +1,64 @@
+import { Theme } from "theme.slint";
+import { App } from "state.slint";
+import { Field, PillButton } from "widgets.slint";
+
+// Одинаковая метка для строк и плеера; источник — победитель по ID, не название мода.
+export component FkcBadge inherits Rectangle {
+    in property <string> source;
+    width: 20px; height: 20px;
+    Image { width: 20px; height: 20px; source: @image-url("../icons/fkc-replacement.svg"); image-fit: contain; }
+    property <bool> hot: ta.has-hover;
+    changed hot => {
+        if hot {
+            App.tip = "Версия из базы «" + root.source + "»";
+            App.tip-x = self.absolute-position.x + 10px;
+            App.tip-y = self.absolute-position.y - 6px;
+            App.tip-above = true;
+        } else if App.tip == "Версия из базы «" + root.source + "»" { App.tip = ""; }
+    }
+    ta := TouchArea { }
+}
+
+component SmallAction inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked;
+    width: 32px; height: 32px; border-radius: 16px;
+    background: ta.has-hover && enabled ? Theme.surface-color-primary-enabled-list : transparent;
+    Text { text: root.text; color: Theme.controls-color-primary-text-enabled-variant; opacity: root.enabled ? 1 : 0.25; horizontal-alignment: center; vertical-alignment: center; font-size: 18px; }
+    ta := TouchArea { enabled: root.enabled; mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+}
+
+export component FkcSettings inherits VerticalLayout {
+    spacing: 16px;
+    Text { text: "F_ckCensor · базы замен"; color: Theme.controls-color-primary-text-enabled-variant; font-size: 18px; font-weight: 700; }
+    Text { text: "При совпадении ID используется первая включённая база. Изменения применяются к следующим запускам треков; каталог страниц обновляется автоматически."; wrap: word-wrap; color: Theme.controls-color-primary-text-enabled; font-size: 12px; }
+    for db[i] in App.fkc-sources: Rectangle {
+        height: 92px; border-radius: 16px;
+        background: Theme.surface-color-primary-enabled-list;
+        Text { x: 14px; y: 12px; width: parent.width - 80px; text: (i + 1) + ". " + db.name; overflow: elide; color: Theme.controls-color-primary-text-enabled-variant; font-size: 14px; font-weight: 600; }
+        Text { x: 14px; y: 38px; width: parent.width - 28px; text: db.status; overflow: elide; color: Theme.controls-color-primary-text-enabled; font-size: 11px; }
+        Rectangle {
+            x: parent.width - 50px; y: 13px; width: 34px; height: 20px; border-radius: 10px;
+            background: db.enabled ? #ffee00 : #88888850;
+            Rectangle { x: db.enabled ? 16px : 2px; y: 2px; width: 16px; height: 16px; border-radius: 8px; background: db.enabled ? #111 : #bbb; }
+            TouchArea { enabled: !App.fkc-busy; mouse-cursor: MouseCursor.pointer; clicked => { App.fkc-action("toggle", i, ""); } }
+        }
+        HorizontalLayout {
+            x: 8px; y: 57px; height: 32px; spacing: 4px; alignment: start;
+            SmallAction { text: "↑"; enabled: i > 0 && !App.fkc-busy; clicked => { App.fkc-action("up", i, ""); } }
+            SmallAction { text: "↓"; enabled: i + 1 < App.fkc-sources.length && !App.fkc-busy; clicked => { App.fkc-action("down", i, ""); } }
+            SmallAction { text: "×"; enabled: !App.fkc-busy; clicked => { App.fkc-action("remove", i, ""); } }
+        }
+    }
+    Rectangle {
+        height: 44px; border-radius: 12px; border-width: 1px; border-color: Theme.controls-color-primary-text-enabled;
+        Field { x: 12px; y: 10px; width: parent.width - 24px; height: 24px; text <=> App.fkc-url; single-line: true; color: Theme.controls-color-primary-text-enabled-variant; font-size: 13px; enabled: !App.fkc-busy; accepted => { App.fkc-action("add", 0, App.fkc-url); } }
+    }
+    Text { text: "Ссылка на репозиторий GitHub или list_v2.json / list.json. Аудиофайлы — в GitHub; внешние хранилища пока не поддерживаются."; wrap: word-wrap; color: Theme.controls-color-primary-text-enabled; font-size: 12px; }
+    HorizontalLayout {
+        alignment: start; spacing: 12px;
+        PillButton { text: App.fkc-busy ? "Обновление…" : "Добавить базу"; opacity: App.fkc-busy || App.fkc-url == "" ? 0.4 : 1; clicked => { if !App.fkc-busy && App.fkc-url != "" { App.fkc-action("add", 0, App.fkc-url); } } }
+        PillButton { text: "Обновить"; opacity: App.fkc-busy ? 0.4 : 1; clicked => { if !App.fkc-busy { App.fkc-action("refresh", 0, ""); } } }
+    }
+}

@@ -586,46 +586,10 @@ pub(super) fn playlist_remove_index(list: &Value, track: &Track) -> Res<usize> {
 }
 
 pub fn parse_track(v: &Value) -> Option<Track> {
-    if v.get("available").and_then(|x| x.as_bool()) == Some(false) {
-        return None;
-    }
-    let id = s(v.get("id"))?;
-    let title = v.get("title")?.as_str()?.to_string();
-    let version = str_of(v, "version");
-    let artist_list = artists_of(v);
-    let album = v.get("albums").and_then(|a| a.as_array()).and_then(|a| a.first());
-    let li = v.get("lyricsInfo");
-    let flag = |k: &str| li.and_then(|l| l.get(k)).and_then(|x| x.as_bool()).unwrap_or(false);
-    Some(Track {
-        playlist_slot: None,
-        id,
-        album_id: album.and_then(|a| s(a.get("id"))),
-        title,
-        version,
-        artists: join_names(&artist_list),
-        artist_list,
-        duration_ms: v.get("durationMs").and_then(|d| d.as_u64()).unwrap_or(0),
-        cover: v.get("coverUri").and_then(|c| c.as_str()).map(String::from),
-        cutout: v.pointer("/cutoutCover/uri").and_then(|c| c.as_str()).map(String::from),
-        explicit: v.get("contentWarning").and_then(|c| c.as_str()) == Some("explicit")
-            || v.get("explicit").and_then(|c| c.as_bool()).unwrap_or(false),
-        lyrics: flag("hasAvailableSyncLyrics") || flag("hasAvailableTextLyrics"),
-        best: album
-            .and_then(|a| a.get("bests"))
-            .and_then(Value::as_array)
-            .is_some_and(|b| b.iter().any(|x| s(Some(x)) == s(v.get("id")))),
-        color: hex_color(v.pointer("/derivedColors/average")),
-        album_title: album.map(|a| str_of(a, "title")).unwrap_or_default(),
-        year: album.and_then(|a| a.get("year")).and_then(|y| y.as_u64()).map(|y| y as u32),
-        position: album.and_then(|a| a.pointer("/trackPosition/index")).and_then(|y| y.as_u64()).map(|y| y as u32),
-        batch_id: String::new(),
-        mood: mood_of(v),
-        kind: str_of(v, "type"),
-        disk: None,
-        pub_date: v.get("pubDate").and_then(Value::as_str).and_then(local_day),
-        remember_position: v.get("rememberPosition").and_then(Value::as_bool).unwrap_or(false),
-        stream_progress: v.pointer("/streamProgress/endPositionSec").and_then(Value::as_f64).map(|s| s as f32),
-    })
+    let patched = crate::fkc::patch_track(v);
+    let v = &patched;
+    let replacement = s(v.get("id")).and_then(|sid| crate::fkc::replacement(&sid));
+    parse_track_with_replacement(v, replacement)
 }
 
 /// День по местному времени из даты ISO 8601 с поясом; без времени — как есть.
@@ -666,6 +630,8 @@ fn mood_of(v: &Value) -> Option<Mood> {
 }
 
 pub(crate) fn parse_artist(v: &Value) -> Option<Artist> {
+    let patched = crate::fkc::artist_value(&s(v.get("id"))?, v);
+    let v = &patched;
     Some(Artist {
         id: s(v.get("id"))?,
         name: v.get("name")?.as_str()?.to_string(),
@@ -696,6 +662,8 @@ pub(super) fn radio_list(v: &Value) -> Vec<RadioStation> {
 }
 
 pub(super) fn parse_album(v: &Value) -> Option<Album> {
+    let patched = crate::fkc::album_value(&s(v.get("id"))?, v);
+    let v = &patched;
     let artist_list = artists_of(v);
     Some(Album {
         id: s(v.get("id"))?,
@@ -1252,5 +1220,62 @@ mod tests {
         assert_eq!(room.name, "A x B");
         assert_eq!(room.avatars, vec![Some("a/%%".to_string()), None]);
         assert_eq!(room.station(), "multivibe:x,multivibe:y");
+    }
+}
+
+fn parse_track_with_replacement(v: &Value, replacement: Option<crate::fkc::Replacement>) -> Option<Track> {
+    if v.get("available").and_then(|x| x.as_bool()) == Some(false) && replacement.is_none() {
+        return None;
+    }
+    let id = s(v.get("id"))?;
+    let corrected = replacement.as_ref().and_then(|r| r.title.clone())
+        .filter(|title| Some(title.as_str()) != v.get("title").and_then(Value::as_str));
+    let title = corrected.clone().or_else(|| v.get("title")?.as_str().map(String::from))?;
+    let version = if corrected.is_some() { String::new() } else { str_of(v, "version") };
+    let artist_list = artists_of(v);
+    let album = v.get("albums").and_then(|a| a.as_array()).and_then(|a| a.first());
+    let li = v.get("lyricsInfo");
+    let flag = |k: &str| li.and_then(|l| l.get(k)).and_then(|x| x.as_bool()).unwrap_or(false);
+    Some(Track {
+        playlist_slot: None,
+        id,
+        album_id: album.and_then(|a| s(a.get("id"))),
+        title,
+        version,
+        artists: join_names(&artist_list),
+        artist_list,
+        duration_ms: replacement.and_then(|r| r.duration_ms).or_else(|| v.get("durationMs").and_then(|d| d.as_u64())).unwrap_or(0),
+        cover: v.get("coverUri").and_then(|c| c.as_str()).map(String::from),
+        cutout: v.pointer("/cutoutCover/uri").and_then(|c| c.as_str()).map(String::from),
+        explicit: v.get("contentWarning").and_then(|c| c.as_str()) == Some("explicit")
+            || v.get("explicit").and_then(|c| c.as_bool()).unwrap_or(false),
+        lyrics: flag("hasAvailableSyncLyrics") || flag("hasAvailableTextLyrics"),
+        best: album.and_then(|a| a.get("bests")).and_then(Value::as_array).is_some_and(|b| b.iter().any(|x| s(Some(x)) == s(v.get("id")))),
+        color: hex_color(v.pointer("/derivedColors/average")),
+        album_title: album.map(|a| str_of(a, "title")).unwrap_or_default(),
+        year: album.and_then(|a| a.get("year")).and_then(|y| y.as_u64()).map(|y| y as u32),
+        position: album.and_then(|a| a.pointer("/trackPosition/index")).and_then(|y| y.as_u64()).map(|y| y as u32),
+        batch_id: String::new(),
+        mood: mood_of(v),
+        kind: str_of(v, "type"),
+        disk: None,
+        pub_date: v.get("pubDate").and_then(Value::as_str).and_then(local_day),
+        remember_position: v.get("rememberPosition").and_then(Value::as_bool).unwrap_or(false),
+        stream_progress: v.pointer("/streamProgress/endPositionSec").and_then(Value::as_f64).map(|s| s as f32),
+    })
+}
+
+#[cfg(test)]
+mod fkc_regression {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn unavailable_track_returns_only_with_exact_replacement_and_keeps_artist() {
+        let value = json!({"id":117074345,"title":"Улицы не спят","available":false,"durationMs":158000,"artists":[{"id":1,"name":"Блинк"}]});
+        assert!(parse_track_with_replacement(&value, None).is_none());
+        let replacement = crate::fkc::Replacement { url:"https://raw.githubusercontent.com/malinnary/FkCData/refs/heads/community/tracks/117074345".into(), title:Some("Оригинал".into()), duration_ms:Some(155000), source: String::new() };
+        let track = parse_track_with_replacement(&value, Some(replacement)).unwrap();
+        assert_eq!(track.id, "117074345"); assert_eq!(track.title, "Оригинал");
+        assert_eq!(track.artists, "Блинк"); assert_eq!(track.duration_ms, 155000);
     }
 }

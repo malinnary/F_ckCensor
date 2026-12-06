@@ -16,7 +16,10 @@ export struct ShortcutItem {
     keys: [string],
 }
 
+export struct FkcSource { name: string, enabled: bool, status: string }
+
 export struct TrackItem {
+    fkc-source: string,
     id: string,
     title: string,
     version: string,

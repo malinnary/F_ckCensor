@@ -1,6 +1,7 @@
 // Строки: трек, заголовок блока, вкладка, позиция чарта.
 
 import { Theme } from "theme.slint";
+import { FkcBadge } from "fkc.slint";
 import { Icons, Icon, Cover, ArtistLinks, ExplicitMark, Label } from "widgets.slint";
 import { App } from "state.slint";
 import { TrackItem, ChartRow } from "models.slint";
@@ -122,6 +123,7 @@ export component TrackRow inherits TouchArea {
             color: Theme.controls-color-primary-text-enabled;
             clicked => { root.play(); }
         }
+        if item.fkc-source != "": FkcBadge { source: item.fkc-source; }
         if item.explicit: ExplicitMark { y: -1px; }
         Rectangle { horizontal-stretch: 1; }
     }
@@ -368,6 +370,7 @@ export component AlbumTrackRow inherits Rectangle {
             clicked => { root.play(); }
             changed has-hover => { root.version-hover = self.has-hover; }
         }
+        if item.fkc-source != "": FkcBadge { source: item.fkc-source; }
         if item.explicit: ExplicitMark { y: 1px; }
         Rectangle { horizontal-stretch: 1; }
     }

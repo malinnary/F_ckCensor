@@ -35,6 +35,7 @@ pub enum Data {
 }
 
 struct Slot {
+    catalog_revision: u64,
     data: Option<Result<Arc<Data>, String>>,
     loading: bool,
     refresh_again: bool,
@@ -194,9 +195,12 @@ impl Net {
         let mut st = self.store.lock().unwrap();
         if let Some(s) = st.get_mut(key) {
             s.at = Instant::now();
+            if s.catalog_revision != crate::fkc::revision() && !s.loading {
+                s.loading = true; s.data = None; drop(st); self.load(key); return None;
+            }
             return s.data.clone();
         }
-        st.insert(key.to_string(), Slot { data: None, loading: true, refresh_again: false, at: Instant::now() });
+        st.insert(key.to_string(), Slot { catalog_revision: crate::fkc::revision(), data: None, loading: true, refresh_again: false, at: Instant::now() });
         if st.len() > 80 {
             let oldest = st.iter().filter(|(_, s)| !s.loading).min_by_key(|(_, s)| s.at).map(|(k, _)| k.clone());
             if let Some(k) = oldest {
@@ -211,6 +215,15 @@ impl Net {
     /// Есть ли ключ в кэше (загружен или грузится), без запроса.
     pub fn peek(&self, key: &str) -> Option<()> {
         self.store.lock().unwrap().contains_key(key).then_some(())
+    }
+
+    pub fn catalog_changed(&self) {
+        // Обновляются только страницы, к которым обращается UI. Никаких 80
+        // фоновых запросов ко всему кэшу после каждого обновления базы.
+        for slot in self.store.lock().unwrap().values_mut() {
+            slot.catalog_revision = 0;
+            slot.refresh_again |= slot.loading;
+        }
     }
 
     pub fn refresh(&self, key: &str) {
@@ -289,13 +302,15 @@ impl Net {
     fn load(&self, key: &str) {
         let (api, uid, store, notify, key) = (self.api.clone(), self.uid.clone(), self.store.clone(), self.notify.clone(), key.to_string());
         std::thread::spawn(move || loop {
+            let revision = crate::fkc::revision();
             let res = fetch(&api, &uid, &key).map(Arc::new);
             if let Err(e) = &res {
                 log(format!("{key}: {e}"));
             }
             let mut st = store.lock().unwrap();
-            let slot = st.entry(key.clone()).or_insert(Slot { data: None, loading: true, refresh_again: false, at: Instant::now() });
-            if std::mem::take(&mut slot.refresh_again) { continue; }
+            let slot = st.entry(key.clone()).or_insert(Slot { catalog_revision: crate::fkc::revision(), data: None, loading: true, refresh_again: false, at: Instant::now() });
+            if std::mem::take(&mut slot.refresh_again) || revision != crate::fkc::revision() { continue; }
+            slot.catalog_revision = revision;
             match (&slot.data, res) {
                 (Some(Ok(_)), Err(_)) => {}
                 (_, res) => slot.data = Some(res),
@@ -359,7 +374,7 @@ mod tests {
         let track = |i: u32| crate::api::parse_track(&serde_json::json!({"id": i, "title": format!("Track {i}")})).unwrap();
         let tracks: Vec<_> = (1..=12).map(track).collect();
         let net = Net::new(Api::new(""), "test".into(), Arc::new(|| {}));
-        let slot = |data| Slot { data: Some(Ok(Arc::new(data))), loading: false, refresh_again: false, at: Instant::now() };
+        let slot = |data| Slot { catalog_revision: crate::fkc::revision(), data: Some(Ok(Arc::new(data))), loading: false, refresh_again: false, at: Instant::now() };
         let collection = Collection { likes_count: 12, likes_preview: tracks[..8].to_vec(), ..Default::default() };
         let list = ListData { kind: ListKind::Likes, title: String::new(), covers: vec![], tracks, playlist: None, album: None, artist: None };
         {

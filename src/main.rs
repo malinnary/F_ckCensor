@@ -25,6 +25,39 @@ fn main() -> Result<(), slint::PlatformError> {
     platform::init_config();
     log_panics();
     platform::init_process();
+    if std::env::args().any(|a| a == "--version") {
+        println!("Яндекс Музыка RS — F_ckCensor {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    if std::env::args().any(|a| a == "--fkc-update-check") {
+        match yamusic_core::update::check(platform::update::APP) {
+            Ok(Some(release)) => println!("{}: доступна версия {}", env!("CARGO_PKG_VERSION"), release.version),
+            Ok(None) => println!("{}: новых версий нет", env!("CARGO_PKG_VERSION")),
+            Err(error) => { eprintln!("{error}"); std::process::exit(1); }
+        }
+        return Ok(());
+    }
+    yamusic_core::fkc::init();
+    let mut args = std::env::args().skip_while(|a| a != "--fkc-inspect").skip(1);
+    if let (Some(kind), Some(sid)) = (args.next(), args.next()) {
+        match yamusic_core::fkc::inspect(&kind, &sid) {
+            Ok(report) => println!("{report}"),
+            Err(error) => { eprintln!("{error}"); std::process::exit(1); }
+        }
+        return Ok(());
+    }
+    if std::env::args().any(|a| a == "--fkc-status") {
+        println!("F_ckCensor: {} замен", yamusic_core::fkc::count());
+        return Ok(());
+    }
+    if let Some(sid) = std::env::args().skip_while(|a| a != "--fkc-check").nth(1) {
+        match yamusic_core::fkc::check(&sid) {
+            Ok(report) => println!("{report}"),
+            Err(error) => { eprintln!("{error}"); std::process::exit(1); }
+        }
+        return Ok(());
+    }
+
     // После обновления старая версия ещё закрывается: ждём её до 15 секунд.
     let after_update = std::env::args().any(|a| a == platform::update::AFTER_UPDATE);
     let mut claimed = platform::sys::claim_instance();

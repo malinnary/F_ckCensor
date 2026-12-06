@@ -90,6 +90,7 @@ impl Ctx {
 
     fn track_item(&self, t: &Track) -> TrackItem {
         TrackItem {
+            fkc_source: yamusic_core::fkc::source_name(&t.id).into(),
             id: t.id.as_str().into(),
             title: t.title.clone().into(),
             version: t.version.clone().into(),

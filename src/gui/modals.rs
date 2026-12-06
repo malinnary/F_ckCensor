@@ -464,6 +464,24 @@ impl Ctx {
 pub(super) fn bind(app: &App) {
     app.on_account_action(|id| with_ctx(|c| c.account_action(&id)));
     app.on_setting(|id| with_ctx(|c| c.setting(&id)));
+    app.on_fkc_action(|action, index, input| with_ctx(|c| {
+        let ui = c.ui();
+        if ui.global::<App>().get_fkc_busy() { return; }
+        ui.global::<App>().set_fkc_busy(true);
+        let (action, input) = (action.to_string(), input.to_string());
+        std::thread::spawn(move || {
+            let result = yamusic_core::fkc::change_source(&action, index.max(0) as usize, &input);
+            let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
+                let ui = c.ui(); let app = ui.global::<App>();
+                c.sync_player();
+                app.set_fkc_busy(false);
+                match result {
+                    Ok(()) => { if action == "add" { app.set_fkc_url(SharedString::new()); } c.toast("Базы обновлены"); },
+                    Err(e) => c.toast(e),
+                }
+            }));
+        });
+    }));
     app.on_login_start(|| with_ctx(|c| c.login_start()));
     app.on_login_open(|| sys::open_url("https://ya.ru/device"));
     app.on_login_copy(|| {

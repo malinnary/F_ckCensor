@@ -3,6 +3,7 @@
 import { Theme } from "theme.slint";
 import { Icons, Icon, Cover, NavCircle, PillButton, ScrollBar, Label } from "widgets.slint";
 import { T, App } from "state.slint";
+import { FkcSettings } from "fkc.slint";
 
 // Меню профиля — окно Яндекс ID оригинала (iframe yandex.ru/user-id): 320 в ширину,
 // пункты 44, подменю языка и темы всплывают поверх. Иконки сняты с самого окна, цвета — из его
@@ -476,6 +477,7 @@ export component SettingsPage inherits Rectangle {
             width: 482px;
             spacing: 36px;
             alignment: start;
+            FkcSettings {}
             if App.donate-shown: DonateCard {
                 clicked => { App.setting("donate"); }
                 close => { App.setting("donate-hide"); }

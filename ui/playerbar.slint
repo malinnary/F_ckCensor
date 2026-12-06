@@ -1,6 +1,7 @@
 // Нижний плеер.
 
 import { Theme } from "theme.slint";
+import { FkcBadge } from "fkc.slint";
 import { Icons, Icon, BarButton, Cover, ArtistLinks, ExplicitMark, FadeOnKey, Label } from "widgets.slint";
 import { App, T } from "state.slint";
 import { VolumePopup } from "popups.slint";
@@ -136,6 +137,7 @@ export component PlayerBar inherits Rectangle {
                         font-weight: 500;
                         color: #ffffff80;
                     }
+                    if App.fkc-current-source != "": FkcBadge { source: App.fkc-current-source; }
                     if App.track-explicit: ExplicitMark { y: 1px; ink: #ffffff80; }
                     more := Rectangle {
                         width: 36px;
@@ -303,7 +305,7 @@ export component MiniPlayer inherits Rectangle {
         }
         VerticalLayout {
             x: on ? 88px : 16px;
-            width: parent.width - self.x - 184px;
+            width: parent.width - self.x - (App.fkc-current-source != "" ? 212px : 184px);
             alignment: center;
             spacing: 2px;
             Text {
@@ -323,6 +325,7 @@ export component MiniPlayer inherits Rectangle {
             }
         }
 
+        if on && App.fkc-current-source != "": FkcBadge { x: parent.width - 206px; y: 33px; source: App.fkc-current-source; }
         BarButton { x: parent.width - 180px; y: 26px; width: 36px; height: 36px; icon: App.liked ? Icons.liked : Icons.like; tip: T.t("Нравится"); animate-like: true; icon-size: 20px; enabled: on; clicked => { App.like(); } }
         TransportButton { x: parent.width - 136px; y: 28px; icon: Icons.prev-small; icon-size: 20px; enabled: on && App.can-prev; clicked => { App.prev(); } }
         BarPlayButton { x: parent.width - 96px; y: 24px; enabled: on; }
