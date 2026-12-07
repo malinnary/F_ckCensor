@@ -52,8 +52,10 @@ mod resources {
     fn version_info() -> String {
         let version = std::env::var("CARGO_PKG_VERSION").unwrap();
         let exe = std::env::var("CARGO_PKG_NAME").unwrap();
-        let nums: Vec<&str> = version.split(['.', '-']).take(3).collect();
-        let num = format!("{},0", nums.join(","));
+        let (base, metadata) = version.split_once('+').unwrap_or((&version, ""));
+        let nums: Vec<&str> = base.split(['.', '-']).take(3).collect();
+        let revision = metadata.strip_prefix("fkc.").and_then(|v| v.parse::<u16>().ok()).unwrap_or(0);
+        let num = format!("{},{revision}", nums.join(","));
         format!(
             r#"1 VERSIONINFO
 FILEVERSION {num}
