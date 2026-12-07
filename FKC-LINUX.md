@@ -53,7 +53,8 @@ S4YN3X/FkCensorData, Hazzz895/FckCensorData. Поддерживаются tracks
 [релизах форка](https://github.com/malinnary/F_ckCensor/releases/latest).
 Распакуйте архив приложения (не Source code) и запустите `bash install.sh`
 из его папки. В `INSTALL.txt` указаны необходимые системные библиотеки.
-Сборка на Ubuntu 22.04 требует glibc 2.35 или новее.
+На странице релиза выбирайте архив `ubuntu22` для glibc 2.35+ или `arch`
+для актуальных Arch/Omarchy. Требование конкретного файла записано в `INSTALL.txt`.
 
 Для рабочего цикла используются команды upstream:
 
