@@ -110,6 +110,12 @@ impl Ctx {
         let rev = yamusic_core::fkc::revision() as i32;
         app.set_fkc_site_status(yamusic_core::fkc::bridge::status().into());
         app.set_fkc_site_connected(yamusic_core::fkc::bridge::connected());
+        let likes_revision=yamusic_core::fkc::local_likes::revision() as i32;
+        if app.get_fkc_likes_revision()!=likes_revision {
+            app.set_fkc_likes_revision(likes_revision);
+            if let Some(net)=self.st.borrow().net.clone(){net.forget("likes");net.forget("collection");}
+            self.refresh();
+        }
         if app.get_fkc_revision() != rev {
             app.set_fkc_revision(rev);
             let rows = yamusic_core::fkc::source_rows().into_iter().map(|(name, enabled, status)| FkcSource { name: name.into(), enabled, status: status.into() }).collect::<Vec<_>>();

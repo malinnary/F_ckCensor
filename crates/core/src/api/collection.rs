@@ -24,6 +24,9 @@ pub enum Upload {
 
 /// «Добавлять треки в конец плейлиста».
 pub static ADD_TO_END: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn local_like_fallback(error:&str,known:bool)->bool {
+    known && (error.starts_with("HTTP 400") || error.starts_with("HTTP 404"))
+}
 
 impl Api {
     /// Обложка «Мне нравится» — это плейлист kind 3.
@@ -229,8 +232,12 @@ impl Api {
             return Ok(());
         }
         let action = if remove { "remove" } else { "add-multiple" };
-        self.send(self.req(Method::POST, &format!("/users/{uid}/likes/tracks/{action}")).form(&[("track-ids", track_full_id)]))
-            .map(|_| ())
+        let target=if track_full_id.split_once(':').is_some_and(|(_,a)|a.parse::<u64>().is_ok_and(|n|n>=2_000_000_000)){id}else{track_full_id};
+        let result=self.send(self.req(Method::POST, &format!("/users/{uid}/likes/tracks/{action}")).form(&[("track-ids", target)])).map(|_| ());
+        if result.as_ref().is_err_and(|e|local_like_fallback(e,crate::fkc::replacement(id).is_some())) {
+            crate::fkc::local_likes::set(uid,id,!remove)?;crate::fkc::bridge::activate(uid);return Ok(());
+        }
+        result
     }
 
     pub fn dislike(&self, uid: &str, track_full_id: &str, remove: bool) -> Res<()> {
@@ -430,5 +437,19 @@ fn audio_mime(name: &str) -> &'static str {
         "ogg" | "opus" => "audio/ogg",
         "wma" => "audio/x-ms-wma",
         _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod fkc_like_tests {
+    use super::*;
+    #[test]
+    fn only_a_missing_known_replacement_uses_local_like_storage() {
+        assert!(local_like_fallback("HTTP 400: missing track",true));
+        assert!(local_like_fallback("HTTP 404: not found",true));
+        for error in ["HTTP 401 Unauthorized","HTTP 403 Forbidden","HTTP 503 unavailable","network timeout"] {
+            assert!(!local_like_fallback(error,true));
+        }
+        assert!(!local_like_fallback("HTTP 400: missing track",false));
     }
 }

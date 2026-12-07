@@ -254,6 +254,9 @@ impl Net {
     }
 
     fn update_likes(&self, track: &Track, liked: bool, toggled_like: bool) {
+        let mut canonical=track.clone();
+        canonical.id=crate::fkc::local_likes::source_id(&self.uid,&track.id);
+        let track=&canonical;
         let mut store = self.store.lock().unwrap();
         for key in ["likes", "collection"] {
             if store.get(key).is_some_and(|s| !s.loading && matches!(s.data, Some(Err(_)))) {
