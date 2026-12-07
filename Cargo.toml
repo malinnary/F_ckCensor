@@ -5,7 +5,7 @@ edition = "2021"
 rust-version = "1.95"
 license = "GPL-3.0-only"
 description = "Яндекс Музыка RS — неофициальный клиент Яндекс Музыки на Rust"
-repository = "https://github.com/SpolzerMod/yamusic-rs"
+repository = "https://github.com/malinnary/F_ckCensor"
 
 [workspace]
 members = [".", "crates/core"]
