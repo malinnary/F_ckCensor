@@ -50,7 +50,12 @@ function Install-FkcBinary {
     $payload = Get-FkcPayload $PayloadDirectory
     $target = [IO.Path]::GetFullPath($TargetPath)
     if ($target -eq $payload.Binary) { throw 'Выберите папку вне распакованного установщика.' }
-    if (Test-Path -LiteralPath $target) { $null = Assert-RsExecutable $target }
+    if (Test-Path -LiteralPath $target) {
+        $existing = Assert-RsExecutable $target
+        if (-not $Replace -and $existing.ProductVersion -notmatch '\+fkc\.\d+$') {
+            throw 'В папке уже есть обычный клиент RS. Используйте «Заменить файл RS», чтобы сохранить резервную копию.'
+        }
+    }
     elseif ($Replace) { throw 'Выбранный файл RS больше не существует.' }
     $backup = $target + '.before-fkc.exe'
     $checksum = $backup + '.sha256'

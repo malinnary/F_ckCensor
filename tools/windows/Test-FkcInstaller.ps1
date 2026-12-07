@@ -54,6 +54,8 @@ try {
     $side = Join-Path $f.Directory 'separate installation\yamusic-rs.exe'
     $null = Install-FkcBinary $f.Payload $side
     Assert-Test ((Get-FileHash $side).Hash -eq $newHash -and (Get-FileHash $f.Target).Hash -eq $oldHash) 'side-by-side keeps original'
+    Expect-Failure { Install-FkcBinary $f.Payload $f.Target } 'clean install never overwrites ordinary client'
+    Assert-Test ((Get-FileHash $f.Target).Hash -eq $oldHash) 'ordinary client preserved without explicit replace'
     $f = New-Fixture 'tampered payload'
     [IO.File]::AppendAllText((Join-Path $f.Payload 'yamusic-rs.exe'),'tampered')
     Expect-Failure { Install-FkcBinary $f.Payload $f.Target -Replace } 'tampered payload refused'
