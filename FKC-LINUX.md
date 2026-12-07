@@ -49,9 +49,9 @@ S4YN3X/FkCensorData, Hazzz895/FckCensorData. Поддерживаются tracks
 
 ## Сборка и установка
 
-Готовый установочный архив для Linux x86_64 находится в
+Готовая сборка для Linux x86_64 находится в
 [релизах форка](https://github.com/malinnary/F_ckCensor/releases/latest).
-Распакуйте архив приложения (не Source code) и запустите `bash install.sh`
+Распакуйте архив приложения (не Source code) и запустите `./yamusic-rs`
 из его папки. В `INSTALL.txt` указаны необходимые системные библиотеки.
 На странице релиза выбирайте архив `ubuntu22` для glibc 2.35+ или `arch`
 для актуальных Arch/Omarchy. Требование конкретного файла записано в `INSTALL.txt`.
@@ -62,8 +62,14 @@ S4YN3X/FkCensorData, Hazzz895/FckCensorData. Поддерживаются tracks
 CARGO_BUILD_JOBS=2 CARGO_PROFILE_FAST_PANIC=unwind cargo tests
 CARGO_BUILD_JOBS=2 CARGO_PROFILE_FAST_PANIC=unwind cargo lint
 CARGO_BUILD_JOBS=2 CARGO_PROFILE_FAST_PANIC=unwind cargo fast
-bash tools/install-fkc-linux.sh
+./target/fast/yamusic-rs
 ```
+
+### Необязательная установка ярлыка
+
+Для запуска сборки достаточно её бинарника. Если хотите разместить его в
+постоянной папке и добавить приложение в меню, запустите `bash install.sh`
+из архива или `bash tools/install-fkc-linux.sh` из исходников после сборки.
 
 Установщик проверяет наличие обычного клиента. Если его нет — устанавливает
 сборку со всем функционалом. Если есть — предлагает оставить оригинал рядом
@@ -130,4 +136,5 @@ yamusic-rs-fkc --fkc-update-check
 
 Проверка обновлений остаётся включённой и использует релизы malinnary/F_ckCensor.
 На Linux клиент открывает страницу нового релиза; для обновления скачайте архив
-и повторите установку. Настройки и вход сохраняются.
+и замените бинарник приложения. Если использовали установочный скрипт,
+повторите его запуск. Настройки и вход сохраняются.

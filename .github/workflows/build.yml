@@ -18,28 +18,32 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           cache-on-failure: true
-      - name: Windows installer checks (PowerShell 5.1)
-        shell: powershell
-        run: tools/windows/Test-FkcInstaller.ps1
       - name: Rust tests
         run: cargo tests --locked
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets --profile fast -- -D warnings
       - name: Build Windows client
         run: cargo fast --locked
-      - name: Package and verify Windows setup
+      - name: Package and verify portable Windows build
         shell: powershell
         run: |
           tools/package-fkc-windows.ps1
           $version = [Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path target/fast/yamusic-rs.exe)).ProductVersion
-          if ($version -ne '1.2.0+fkc.2') { throw "Incorrect executable version: $version" }
+          $expected = ((Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches.Groups[1].Value)
+          if ($version -ne $expected) { throw "Incorrect executable version: $version" }
           $process = Start-Process target/fast/yamusic-rs.exe -ArgumentList '--version' -Wait -PassThru -RedirectStandardOutput target/windows-version.txt
           if ($process.ExitCode -ne 0) { throw 'Windows client startup failed' }
-          if ((Get-Content target/windows-version.txt -Raw) -notmatch '1\.2\.0\+fkc\.2') { throw 'Incorrect runtime version' }
+          if ((Get-Content target/windows-version.txt -Raw) -notmatch [regex]::Escape($expected)) { throw 'Incorrect runtime version' }
+          $zip = Get-ChildItem target/fkc-windows-dist/*.zip | Select-Object -First 1
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath target/windows-portable-check -Force
+          if ((Get-FileHash target/windows-portable-check/yamusic-rs.exe).Hash -ne (Get-FileHash target/fast/yamusic-rs.exe).Hash) { throw 'Portable archive binary mismatch' }
       - uses: actions/upload-artifact@v7
         with:
           name: fkc-windows-x86_64
-          path: target/fkc-windows-dist/*
+          path: |
+            target/fkc-windows-dist/yamusic-rs.exe
+            target/fkc-windows-dist/*.zip
+            target/fkc-windows-dist/SHA256SUMS-WINDOWS
           if-no-files-found: error
   linux:
     runs-on: ubuntu-22.04
@@ -67,7 +71,7 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets --profile fast -- -D warnings
       - name: Build
         run: cargo fast --locked
-      - name: Package and verify installation
+      - name: Verify portable build and optional installation
         run: |
           bash tools/package-fkc-linux.sh
           target/fast/yamusic-rs --version
@@ -75,6 +79,7 @@ jobs:
           sandbox=$(mktemp -d)
           tar -xzf target/fkc-dist/*.tar.gz -C "$sandbox"
           archive=$(find "$sandbox" -mindepth 1 -maxdepth 1 -type d)
+          "$archive/yamusic-rs" --version
           HOME="$sandbox/home" FKC_SYSTEM_BINARY="$sandbox/no-original" bash "$archive/install.sh" --mode install
           "$sandbox/home/.local/bin/yamusic-rs-fkc" --version
           test -f "$sandbox/home/.local/share/applications/yamusic-rs-fkc.desktop"
