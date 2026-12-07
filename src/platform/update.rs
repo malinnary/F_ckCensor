@@ -164,14 +164,31 @@ mod tests {
         assert!(!new_path(&exe).exists());
     }
     #[cfg(unix)]
-    #[test] fn actual_probe_and_cleanup_after_success() {
+    #[test] fn actual_probe_accepts_expected_version() {
         use std::os::unix::fs::PermissionsExt;
         let f=Fixture::new(); let exe=f.exe();
         std::fs::set_permissions(&exe,std::fs::Permissions::from_mode(0o755)).unwrap();
         let bytes=b"#!/bin/sh\nprintf 'RS 1.2.0+fkc.99\\n'\n";
         apply_bytes(&exe,bytes,&sha(bytes), |new| probe(new,"1.2.0+fkc.99")).unwrap();
         assert!(old_path(&exe).exists());
-        std::fs::remove_file(old_path(&exe)).unwrap();
-        assert!(exe.exists()); assert!(!old_path(&exe).exists());
+        assert!(exe.exists());
+    }
+    #[test] fn cleanup_removes_backup_in_new_process() {
+        const CHILD: &str = "FKC_UPDATE_CLEANUP_TEST_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            let exe=std::env::current_exe().unwrap();
+            cleanup();
+            for _ in 0..100 {
+                if !old_path(&exe).exists() { assert!(exe.exists()); return; }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            panic!("previous binary was not removed");
+        }
+        let f=Fixture::new(); let helper=f.0.join("cleanup-helper.exe");
+        std::fs::copy(std::env::current_exe().unwrap(),&helper).unwrap();
+        std::fs::write(old_path(&helper),b"previous version").unwrap();
+        let status=Command::new(&helper).args(["--exact","platform::update::tests::cleanup_removes_backup_in_new_process"])
+            .env(CHILD,"1").status().unwrap();
+        assert!(status.success()); assert!(!old_path(&helper).exists()); assert!(helper.exists());
     }
 }
