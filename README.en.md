@@ -1,3 +1,5 @@
+> This document describes the upstream yamusic-rs client. For this Linux F_ckCensor modification, see [README.md](README.md).
+
 <div align="center">
 
 <img src="docs/logo.png" width="112" height="112" alt="">
