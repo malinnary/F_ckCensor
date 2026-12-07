@@ -281,9 +281,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         reveal(&ui);
     }
     // Удаляем прошлый бинарник только после запуска нового интерфейса и его цикла событий.
-    if std::env::args().any(|a| a == crate::platform::update::AFTER_UPDATE) {
-        slint::Timer::single_shot(std::time::Duration::from_secs(2), crate::platform::update::cleanup);
-    }
+    slint::Timer::single_shot(std::time::Duration::from_secs(2), crate::platform::update::cleanup);
     slint::run_event_loop_until_quit()?;
     player.leave();
     save_places(&ui, &places);

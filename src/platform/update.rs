@@ -19,6 +19,9 @@ fn new_path(exe: &Path) -> PathBuf {
     exe.with_file_name(format!(".{}.fkc-new-{}{}", exe.file_name().unwrap_or_default().to_string_lossy(),
         std::process::id(), if cfg!(windows) { ".exe" } else { "" }))
 }
+pub fn pending() -> bool {
+    std::env::current_exe().is_ok_and(|exe| old_path(&exe).exists())
+}
 fn probe(exe: &Path, version: &str) -> Result<(), String> {
     let mut child = Command::new(exe).arg("--version").stdout(Stdio::piped()).stderr(Stdio::piped())
         .spawn().map_err(|e| format!("проверка новой сборки: {e}"))?;
@@ -50,12 +53,21 @@ fn apply_bytes(exe: &Path, bytes: &[u8], sha: &str, check: impl FnOnce(&Path) ->
             std::fs::set_permissions(&new, std::fs::Permissions::from_mode(mode)).map_err(|e| e.to_string())?;
         }
         check(&new)?;
+        #[cfg(unix)]
+        std::fs::hard_link(exe, &old).map_err(|e| format!("не удалось сохранить прежнюю версию: {e}"))?;
+        #[cfg(not(unix))]
         std::fs::rename(exe, &old).map_err(|e| format!("не удалось сохранить прежнюю версию: {e}"))?;
         if let Err(error) = std::fs::rename(&new, exe) {
+            #[cfg(unix)] {
+                let _ = std::fs::remove_file(&old);
+                return Err(format!("замена: {error}; рабочий файл сохранён"));
+            }
+            #[cfg(not(unix))] {
             if let Err(restore) = std::fs::rename(&old, exe) {
                 return Err(format!("замена: {error}; прежняя версия сохранена в {}: {restore}", old.display()));
             }
             return Err(format!("замена: {error}; прежняя версия восстановлена"));
+            }
         }
         Ok(())
     })();

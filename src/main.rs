@@ -59,7 +59,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     // После обновления старая версия ещё закрывается: ждём её до 15 секунд.
-    let after_update = std::env::args().any(|a| a == platform::update::AFTER_UPDATE);
+    let after_update = std::env::args().any(|a| a == platform::update::AFTER_UPDATE) || platform::update::pending();
     let mut claimed = platform::sys::claim_instance();
     for _ in 0..60 {
         if claimed || !after_update {
