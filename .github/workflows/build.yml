@@ -20,12 +20,14 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
       - name: Installer checks
         run: python3 tools/test_install_fkc.py
       - name: Rust tests
         run: cargo tests --locked
       - name: Clippy
-        run: cargo lint --locked
+        run: cargo clippy --locked --workspace --all-targets --profile fast -- -D warnings
       - name: Build
         run: cargo fast --locked
       - name: Package and verify installation
