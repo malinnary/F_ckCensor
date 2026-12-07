@@ -13,6 +13,11 @@ pub(super) struct ReactionWrite {
 }
 
 impl Engine {
+    pub(super) fn apply_local_like(&mut self,id:&str,liked:bool) {
+        if self.reaction_writes.get(id).is_some_and(|w|!w.confirmed){return;}
+        self.reaction_writes.remove(id);
+        self.show_reaction(id,if liked{Some(Reaction::Like)}else{None});
+    }
     pub(super) fn likes_changed(&self) {
         let mut s = self.sh();
         s.likes_revision = s.likes_revision.wrapping_add(1);
@@ -48,7 +53,10 @@ impl Engine {
 
     fn show_reaction(&mut self, id: &str, state: Option<Reaction>) {
         let mut likes = self.likes.lock().unwrap();
-        let changed = if state == Some(Reaction::Like) { likes.insert(id.to_string()) } else { likes.remove(id) };
+        let mut changed=false;
+        for id in crate::fkc::local_likes::related(&self.uid,id) {
+            changed |= if state==Some(Reaction::Like){likes.insert(id)}else{likes.remove(&id)};
+        }
         drop(likes);
         if changed {
             self.likes_changed();

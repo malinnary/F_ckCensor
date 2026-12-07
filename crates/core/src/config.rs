@@ -184,6 +184,9 @@ pub fn init(dir: PathBuf, cache_dir: PathBuf, secrets: Secrets) {
 fn secrets() -> Secrets {
     ENV.get().map_or(NOOP_SECRETS, |e| e.secrets)
 }
+pub(crate) fn seal_service(value: &str) -> Option<String> { (secrets().seal)("fkc-site",value) }
+pub(crate) fn open_service(value: &str) -> Option<String> { (secrets().open)(value) }
+pub(crate) fn forget_service() { (secrets().forget)("fkc-site"); }
 
 /// Папка настроек внутри `base` с тихим переносом старых имён (`yamusic-lite`, `yawave`).
 pub fn resolve_app_dir(base: &Path) -> PathBuf {
@@ -310,7 +313,7 @@ impl Config {
 
 /// На Linux без связки ключей токен лежит открытым текстом, поэтому файл сразу создаётся
 /// только для владельца, а не получает права после записи.
-fn write_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let mut o = std::fs::OpenOptions::new();
     o.write(true).create(true).truncate(true);

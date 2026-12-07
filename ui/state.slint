@@ -20,6 +20,10 @@ export global App {
     in-out property <int> fkc-revision;
     in property <string> fkc-current-source;
     callback fkc-action(string, int, string);
+    in property <string> fkc-site-status;
+    in property <bool> fkc-site-connected;
+    in-out property <bool> fkc-site-busy;
+    callback fkc-site-action(string);
     in-out property <Page> page: Page.wave;
     in property <bool> maximized;
     // Слой на всё окно на один кадр: Slint перерисовывает место, где элемент появился и исчез,

@@ -15,6 +15,10 @@ use super::types::{
 
 /// Названия жанров по id, для классического интерфейса.
 static GENRES: OnceLock<HashMap<String, String>> = OnceLock::new();
+fn unique_releases(mut cards:Vec<Card>)->Vec<Card> {
+    let mut seen=std::collections::HashSet::new();
+    cards.retain(|c|c.target.is_empty() || seen.insert(c.target.clone()));cards
+}
 
 /// «Альтернатива, Русский рэп»; незнакомые жанры пропускаются.
 pub fn genre_names(ids: &[String]) -> String {
@@ -121,6 +125,10 @@ impl Api {
             }
             cards
         };
+        let studio = unique_releases(by_year(with_catalog(block("artist-studio-albums"), true)));
+        let mut albums = unique_releases(by_year(with_catalog(block("artist-albums"), false)));
+        // Один и тот же релиз не должен занимать две секции карточки.
+        albums.retain(|a| !studio.iter().any(|s| s.target == a.target));
         Ok(ArtistFull {
             id: a.id.clone(),
             name: a.name.clone(),
@@ -131,8 +139,8 @@ impl Api {
             familiar_tracks: fam.pointer("/collection/trackCount").and_then(|x| x.as_u64()).unwrap_or(0)
                 + fam.pointer("/wave/trackCount").and_then(|x| x.as_u64()).unwrap_or(0),
             familiar_albums: fam.pointer("/collection/albumCount").and_then(|x| x.as_u64()).unwrap_or(0),
-            studio: by_year(with_catalog(block("artist-studio-albums"), true)),
-            albums: by_year(with_catalog(block("artist-albums"), false)),
+            studio,
+            albums,
             playlists: block("artist-playlists"),
             compilations: block("artist-compilations"),
             similar: block("similar-artists"),
@@ -287,6 +295,7 @@ impl Api {
         let ids: Vec<_> = releases.iter().filter(|(id, _)| !tracks.iter().any(|t| t.id == *id)).map(|(id, _)| id.clone()).collect();
         let mut extra = self.tracks(&ids).unwrap_or_default();
         for (id, index) in releases {
+            if crate::fkc::id_conflict(&id){continue;}
             let t = tracks.iter().position(|t| t.id == id).map(|i| tracks.remove(i))
                 .or_else(|| extra.iter().position(|t| t.id == id).map(|i| extra.remove(i)));
             if let Some(t) = t {
@@ -302,6 +311,7 @@ impl Api {
             // Сначала серверные сведения: многие базы содержат только трек-лист.
             let seed = self.get(&format!("/albums/{aid}/with-tracks"), &[]).unwrap_or(Value::Null);
             let v = crate::fkc::album_value(&aid, &seed);
+            if crate::fkc::album_conflict(&aid){continue;}
             if let Some(a) = parse_album(&v) {
                 let i = index.filter(|i| *i >= 0).map(|i| (i as usize).min(cards.len())).unwrap_or(cards.len());
                 cards.insert(i, album_card(&a));
@@ -328,8 +338,20 @@ impl Api {
         for a in crate::fkc::search_values(text, "albums").iter().filter_map(parse_album) {
             if !out.albums.iter().any(|x| x.id == a.id) { out.albums.push(a); }
         }
-        for a in crate::fkc::search_values(text, "artists").iter().filter_map(parse_artist) {
-            if !out.artists.iter().any(|x| x.id == a.id) { out.artists.push(a); }
+        for raw in crate::fkc::search_values(text, "artists") {
+            let Some(mut a)=parse_artist(&raw) else {continue};
+            if a.cover.is_none() || raw["_fkcCoverFallback"]==true {
+                // Точный ID, а не поиск по имени: одноимённые артисты различаются.
+                if let Ok(info) = self.get_raw(&format!("/artists/{}/info", a.id)) {
+                    if let Some(full) = info.get("artist").and_then(parse_artist) {
+                        a.cover = full.cover;
+                        if a.name.is_empty() { a.name = full.name; }
+                    }
+                }
+            }
+            if let Some(existing)=out.artists.iter_mut().find(|x|x.id==a.id) {
+                if a.cover.is_some(){existing.cover=a.cover;}
+            } else {out.artists.push(a);}
         }
         Ok(out)
     }
@@ -502,6 +524,13 @@ fn promotion_card(item: &Value) -> Option<Card> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn duplicate_release_targets_collapse_but_different_editions_survive() {
+        let cards=vec![Card{title:"Album".into(),target:"album:1".into(),..Card::default()},
+            Card{title:"Album".into(),target:"album:1".into(),..Card::default()},
+            Card{title:"Album".into(),target:"album:2".into(),..Card::default()}];
+        let cards=unique_releases(cards);assert_eq!(cards.len(),2);assert_eq!(cards[1].target,"album:2");
+    }
 
     #[test]
     fn artist_catalog_keeps_server_order_beyond_ten_pages() {

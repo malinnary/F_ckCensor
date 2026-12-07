@@ -59,6 +59,9 @@ impl Ctx {
             self.menu_entry("next", "Играть следующим", icons.get_m_play_next(), false),
             self.menu_entry("last", "Добавить в конец очереди", icons.get_m_play_last(), false),
         ];
+        if !t.is_episode() && !t.is_chapter() {
+            items.push(self.menu_entry("fkc-report","Сообщить о цензуре",icons.get_m_dislike(),false));
+        }
         // Дизлайк снимается из меню любого трека, например в «Моих дизлайках» (#127).
         let disliked = if current { self.player.state().disliked } else { self.player.is_disliked(&t.id) };
         items.push(if disliked {
@@ -154,6 +157,9 @@ impl Ctx {
             if pinned { icons.get_m_unpin() } else { icons.get_m_pin() },
             false,
         )];
+        if likes || (l.title=="F_ckCensor" && app.get_list_own()) {
+            items.push(self.menu_entry("list-fkc-rebuild","Пересобрать F_ckCensor",icons.get_m_play_next(),false));
+        }
         if app.get_classic() && !likes && !l.tracks.is_empty() {
             items.push(self.menu_entry("list-shuffle", "Перемешать", icons.get_m_vibe(), false));
         }
@@ -402,6 +408,13 @@ impl Ctx {
         }
         if let Some(rest) = id.strip_prefix("list-") {
             match rest {
+                "fkc-rebuild" => {
+                    let uid=self.st.borrow().uid.clone();
+                    std::thread::spawn(move || {
+                        let result=yamusic_core::fkc::bridge::rebuild(&uid);
+                        let _=slint::invoke_from_event_loop(move || with_ctx(|c|c.toast(result.unwrap_or_else(|e|e))));
+                    });
+                }
                 "shuffle" => self.shuffle_header(),
                 "pin" => {
                     if let Some(t) = self.list_target() {
@@ -467,6 +480,12 @@ impl Ctx {
             "vibe" => {
                 self.player.send(Cmd::Wave(Source::Seed { station: format!("track:{}", t.id), header: "Моя волна по треку".into(), title: t.title.clone() }));
                 self.start();
+            }
+            "fkc-report" => {
+                std::thread::spawn(move || {
+                    let result=yamusic_core::fkc::bridge::report(&t);
+                    let _=slint::invoke_from_event_loop(move || with_ctx(|c|c.toast(result.unwrap_or_else(|e|e))));
+                });
             }
             "download" => self.download_track(t),
             "next" | "last" => {

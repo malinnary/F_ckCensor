@@ -33,6 +33,13 @@ component SmallAction inherits Rectangle {
 
 export component FkcSettings inherits VerticalLayout {
     spacing: 16px;
+    Text { text: "Сайт · репорты и синхронизация лайков"; color: Theme.controls-color-primary-text-enabled-variant; font-size: 18px; font-weight: 700; }
+    Text { text: App.fkc-site-status; wrap: word-wrap; color: Theme.controls-color-primary-text-enabled; font-size: 12px; }
+    HorizontalLayout {
+        alignment: start; spacing: 12px;
+        PillButton { text: App.fkc-site-busy ? "Ожидаем подключения…" : App.fkc-site-connected ? "Синхронизировать лайки" : "Подключить через сайт"; clicked => { if !App.fkc-site-busy { App.fkc-site-action(App.fkc-site-connected ? "sync" : "connect"); } } }
+        if App.fkc-site-connected: PillButton { text: "Отключить"; clicked => { if !App.fkc-site-busy { App.fkc-site-action("disconnect"); } } }
+    }
     Text { text: "F_ckCensor · базы замен"; color: Theme.controls-color-primary-text-enabled-variant; font-size: 18px; font-weight: 700; }
     Text { text: "При совпадении ID используется первая включённая база. Изменения применяются к следующим запускам треков; каталог страниц обновляется автоматически."; wrap: word-wrap; color: Theme.controls-color-primary-text-enabled; font-size: 12px; }
     for db[i] in App.fkc-sources: Rectangle {

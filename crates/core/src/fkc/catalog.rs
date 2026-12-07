@@ -11,6 +11,23 @@ pub(super) struct Metadata {
     track_albums: BTreeMap<String, String>,
 }
 static META: OnceLock<RwLock<Metadata>> = OnceLock::new();
+static COLLISIONS:OnceLock<RwLock<std::collections::BTreeSet<String>>>=OnceLock::new();
+static SOURCE_COLLISIONS:OnceLock<RwLock<std::collections::BTreeSet<String>>>=OnceLock::new();
+pub(super) fn set_source_conflicts(ids:std::collections::BTreeSet<String>) {
+    let mut previous=SOURCE_COLLISIONS.get_or_init(RwLock::default).write().unwrap();
+    if *previous!=ids {*previous=ids;super::sources::changed();}
+}
+static UNAVAILABLE:OnceLock<RwLock<std::collections::BTreeSet<String>>>=OnceLock::new();
+pub fn unavailable(id:&str)->bool {UNAVAILABLE.get().is_some_and(|s|s.read().unwrap().contains(id))}
+pub(super) fn block(kind:&str,id:&str) {
+    let inserted=COLLISIONS.get_or_init(RwLock::default).write().unwrap().insert(format!("{kind}:{id}"));
+    if inserted {super::sources::changed();}
+}
+pub fn blocked(kind:&str,id:&str)->bool {
+    COLLISIONS.get().is_some_and(|s|s.read().unwrap().contains(&format!("{kind}:{id}")))
+        || SOURCE_COLLISIONS.get().is_some_and(|s|s.read().unwrap().contains(&format!("{kind}:{id}")))
+}
+fn virtual_number(id:&str)->bool {id.parse::<u64>().is_ok_and(|n|n>=500_000_000_000_000)}
 pub(super) fn set(m: Metadata) {
     *META
         .get_or_init(|| RwLock::new(Metadata::default()))
@@ -112,6 +129,14 @@ impl Metadata {
         let Some(tid) = sid(seed) else {
             return seed.clone();
         };
+        let virtual_track=self.tracks.get(&tid).is_some_and(|t|t.pointer("/__fckCensor/virtual")==Some(&json!(true)) || virtual_number(&tid));
+        if virtual_track && seed.get("title").is_some_and(Value::is_string) && seed.get("_fkcVirtual")!=Some(&json!(true)) {
+            block("track",&tid);return seed.clone();
+        }
+        if blocked("track",&tid){return seed.clone();}
+        if !virtual_track && seed["available"]==false && seed["title"].is_string() && replacement(&tid).is_some() {
+            UNAVAILABLE.get_or_init(RwLock::default).write().unwrap().insert(tid.clone());
+        }
         let mut t = if seed.is_object() {
             seed.clone()
         } else {
@@ -127,11 +152,14 @@ impl Metadata {
             apply(&mut t, patch);
         }
         t["id"] = json!(tid);
+        if virtual_track {t["_fkcVirtual"]=json!(true);}
         if let Some(r) = replacement(&tid) {
             t["available"] = json!(true);
             if let Some(ms) = r.duration_ms {
                 t["durationMs"] = json!(ms);
             }
+        } else if virtual_track {
+            t["available"]=json!(false);
         }
         if let Some(aid) = self.track_albums.get(&tid) {
             let mut a = t
@@ -142,6 +170,9 @@ impl Metadata {
                 .unwrap_or_else(|| json!({"id":aid}));
             if let Some(raw) = self.albums.get(aid) {
                 apply(&mut a, raw);
+                if raw.pointer("/__fckCensor/virtual")==Some(&json!(true)) || aid.parse::<u64>().is_ok_and(|n|n>=2_000_000_000) {
+                    a["_fkcVirtual"]=json!(true);
+                }
             }
             if let Some(obj) = a.as_object_mut() {
                 obj.remove("volumes");
@@ -181,6 +212,18 @@ impl Metadata {
     }
 
     fn album(&self, aid: &str, seed: &Value) -> Value {
+        let virtual_album=self.albums.get(aid).is_some_and(|a|a.pointer("/__fckCensor/virtual")==Some(&json!(true))
+            || aid.parse::<u64>().is_ok_and(|n|n>=2_000_000_000));
+        if virtual_album && seed.get("title").is_some_and(Value::is_string) && seed.get("_fkcVirtual")!=Some(&json!(true)) {
+            block("album",aid);
+            if let Some(a)=self.albums.get(aid) {
+                for t in a["volumes"].as_array().into_iter().flatten().filter_map(Value::as_array).flatten() {
+                    if let Some(id)=sid(t){block("track",&id);}
+                }
+            }
+            return seed.clone();
+        }
+        if blocked("album",aid){return seed.clone();}
         let mut album = if seed.is_object() {
             seed.clone()
         } else {
@@ -209,6 +252,7 @@ impl Metadata {
             }
         }
         album["id"] = json!(aid);
+        if virtual_album {album["_fkcVirtual"]=json!(true);}
         if let Some(vols) = album.get_mut("volumes").and_then(Value::as_array_mut) {
             for (disk, vol) in vols.iter_mut().enumerate() {
                 if let Some(tracks) = vol.as_array_mut() {
@@ -284,7 +328,7 @@ impl Metadata {
             }
         }
         let mut seen = std::collections::BTreeSet::new();
-        out.retain(|(id, _)| seen.insert(id.clone()));
+        out.retain(|(id, _)| !blocked(if kind=="tracks"{"track"}else{"album"},id) && seen.insert(id.clone()));
         out
     }
     fn lyrics(&self, tid: &str) -> Option<String> {
@@ -321,6 +365,13 @@ pub fn artist_value(id: &str, seed: &Value) -> Value {
         if let Some(patch) = m.artists.get(id) {
             apply(&mut a, patch);
         }
+        let has_image=[a.pointer("/cover/uri"),a.get("coverUri"),a.get("ogImage")].into_iter().flatten().filter_map(Value::as_str).any(|s|!s.is_empty());
+        if !has_image {
+            if let Some(cover)=m.albums.values().filter(|album|album["artists"].as_array().is_some_and(|artists|artists.iter().any(|a|sid(a).as_deref()==Some(id))))
+                .find_map(|album|album.get("coverUri").filter(|c|c.as_str().is_some_and(|s|!s.is_empty()))) {
+                a["cover"]=json!({"uri":cover});a["_fkcCoverFallback"]=json!(true);
+            }
+        }
         a["id"] = json!(id);
         a
     })
@@ -328,6 +379,12 @@ pub fn artist_value(id: &str, seed: &Value) -> Value {
 }
 pub fn artist_releases(id: &str, kind: &str) -> Vec<(String, Option<i64>)> {
     with_meta(|m| m.releases(id, kind)).unwrap_or_default()
+}
+pub fn virtual_id(id: &str) -> bool {
+    if blocked("track",id){return false;}
+    with_meta(|m| m.tracks.get(id).is_some_and(|t|
+        t.pointer("/__fckCensor/virtual").and_then(Value::as_bool)==Some(true)
+        || virtual_number(id))).unwrap_or(false)
 }
 pub fn search_values(query: &str, kind: &str) -> Vec<Value> {
     let words: Vec<_> = query.split_whitespace().map(str::to_lowercase).collect();
@@ -358,10 +415,16 @@ pub fn search_values(query: &str, kind: &str) -> Vec<Value> {
                 let seed = json!({"id":id,"available":false});
                 Some(if kind == "tracks" {
                     m.track(&seed)
+                } else if kind=="artists" {
+                    let mut a=seed;apply(&mut a,raw);
+                    if a.pointer("/cover/uri").is_none() && a.get("coverUri").is_none() {
+                        if let Some(cover)=m.albums.values().filter(|album|album["artists"].as_array().is_some_and(|artists|artists.iter().any(|a|sid(a).as_deref()==Some(id))))
+                            .find_map(|album|album.get("coverUri").filter(|c|c.as_str().is_some_and(|s|!s.is_empty()))) {
+                            a["cover"]=json!({"uri":cover});a["_fkcCoverFallback"]=json!(true);
+                        }
+                    }a
                 } else {
-                    let mut v = seed;
-                    apply(&mut v, raw);
-                    v
+                    m.album(id,&seed)
                 })
             })
             .take(100)
@@ -430,5 +493,20 @@ mod tests {
         assert_eq!(m.track(&json!({"id":1}))["title"], "First");
         assert!(m.lyrics("1").is_none());
         assert!(!safe_lyrics_url("https://127.0.0.1/lyrics/1.txt"));
+    }
+    #[test]
+    fn virtual_track_never_overwrites_a_real_server_record() {
+        let id="700000999000001";let mut m=Metadata::default();
+        m.merge(&json!({"sources":[{"tracks":{(id):{"title":"Virtual","artists":[{"id":1,"name":"A"}]}}}]}));
+        let restored=m.track(&json!({"id":id,"available":false}));
+        assert_eq!(m.track(&restored)["title"],"Virtual");
+        let real=json!({"id":id,"title":"Real","available":true,"artists":[{"id":2,"name":"B"}]});
+        assert_eq!(m.track(&real),real);assert!(blocked("track",id));
+    }
+    #[test]
+    fn virtual_album_search_can_be_patched_twice_without_a_false_collision() {
+        let mut m=Metadata::default();m.merge(&json!({"sources":[{"albums":{"2050000888":{"title":"Lost","volumes":[[]]}}}]}));
+        let album=m.album("2050000888",&json!({"id":"2050000888"}));
+        assert_eq!(m.album("2050000888",&album)["title"],"Lost");assert!(!blocked("album","2050000888"));
     }
 }

@@ -632,14 +632,12 @@ fn mood_of(v: &Value) -> Option<Mood> {
 pub(crate) fn parse_artist(v: &Value) -> Option<Artist> {
     let patched = crate::fkc::artist_value(&s(v.get("id"))?, v);
     let v = &patched;
+    let cover=[v.pointer("/cover/uri"),v.get("coverUri"),v.get("ogImage")].into_iter().flatten()
+        .filter_map(Value::as_str).find(|u|!u.is_empty()).map(String::from);
     Some(Artist {
         id: s(v.get("id"))?,
         name: v.get("name")?.as_str()?.to_string(),
-        cover: v
-            .pointer("/cover/uri")
-            .or_else(|| v.get("ogImage"))
-            .and_then(|u| u.as_str())
-            .map(String::from),
+        cover,
         color: hex_color(v.pointer("/derivedColors/average")),
         tracks: v.pointer("/counts/tracks").and_then(|n| n.as_u64()).unwrap_or(0),
         genres: v.get("genres").and_then(Value::as_array).into_iter().flatten().filter_map(|g| g.as_str().map(String::from)).collect(),

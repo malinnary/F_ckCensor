@@ -6874,6 +6874,7 @@ version = "1.2.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
+ "getrandom 0.3.4",
  "hmac 0.12.1",
  "image",
  "md-5",
@@ -6890,7 +6891,7 @@ dependencies = [
 
 [[package]]
 name = "yamusic-rs"
-version = "1.2.0+fkc.3"
+version = "1.2.0+fkc.4"
 dependencies = [
  "arboard",
  "async-io",

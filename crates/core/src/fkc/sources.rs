@@ -24,6 +24,7 @@ static REV: AtomicU64 = AtomicU64::new(1);
 pub fn revision() -> u64 {
     REV.load(Ordering::Relaxed)
 }
+pub(super) fn changed(){REV.fetch_add(1,Ordering::Relaxed);}
 fn state() -> &'static Mutex<State> {
     STATE.get_or_init(|| Mutex::new(State::default()))
 }
@@ -174,11 +175,43 @@ fn persist(s: &State) -> Res<()> {
 fn merge(s: &State) -> (Catalog, catalog::Metadata) {
     let mut merged = Catalog::new();
     let mut metadata = catalog::Metadata::default();
+    let mut identities:BTreeMap<String,Value>=BTreeMap::new();
+    let mut album_identities:BTreeMap<String,Value>=BTreeMap::new();
+    let mut collisions=std::collections::BTreeSet::new();
     for source in s.sources.iter().filter(|s| s.enabled) {
         let Some(data) = s.data.get(&source.url) else {
             continue;
         };
         if let Ok(entries) = parse_document(data) {
+            for source in data["sources"].as_array().into_iter().flatten() {
+                for (id,track) in source["tracks"].as_object().into_iter().flatten() {
+                    if !id.parse::<u64>().is_ok_and(|n|n>=500_000_000_000_000) && track.pointer("/__fckCensor/virtual")!=Some(&serde_json::json!(true)){continue;}
+                    if let Some(first)=identities.get(id) {
+                        let origin=track.pointer("/__fckCensor/origin");let first_origin=first.pointer("/__fckCensor/origin");
+                        let different=match (origin,first_origin) {(Some(a),Some(b))=>a!=b,_=>{
+                            let title=|t:&Value|t["title"].as_str().unwrap_or("").trim().to_lowercase();
+                            let artists=|t:&Value|t["artists"].as_array().into_iter().flatten().filter_map(|a|super::id(&a["id"])).collect::<std::collections::BTreeSet<_>>();
+                            !title(first).is_empty() && !title(track).is_empty() && title(first)!=title(track)
+                                || !artists(first).is_empty() && !artists(track).is_empty() && artists(first)!=artists(track)
+                        }};
+                        if different {collisions.insert(format!("track:{id}"));}
+                    } else {identities.insert(id.clone(),track.clone());}
+                }
+                for (id,album) in source["albums"].as_object().into_iter().flatten() {
+                    if !id.parse::<u64>().is_ok_and(|n|n>=2_000_000_000) && album.pointer("/__fckCensor/virtual")!=Some(&serde_json::json!(true)){continue;}
+                    if let Some(first)=album_identities.get(id) {
+                        let title=|a:&Value|a["title"].as_str().unwrap_or("").trim().to_lowercase();
+                        let artists=|a:&Value|a["artists"].as_array().into_iter().flatten().filter_map(|a|super::id(&a["id"])).collect::<std::collections::BTreeSet<_>>();
+                        if !title(first).is_empty() && !title(album).is_empty() && (title(first)!=title(album)
+                            || !artists(first).is_empty() && !artists(album).is_empty() && artists(first)!=artists(album)) {
+                            collisions.insert(format!("album:{id}"));
+                            for a in [first,album] {for track in a["volumes"].as_array().into_iter().flatten().filter_map(Value::as_array).flatten(){
+                                if let Some(id)=super::id(track.get("id").unwrap_or(track)){collisions.insert(format!("track:{id}"));}
+                            }}
+                        }
+                    } else {album_identities.insert(id.clone(),album.clone());}
+                }
+            }
             for (id, mut r) in entries {
                 r.source = source.name.clone();
                 merged.entry(id).or_insert(r);
@@ -186,6 +219,8 @@ fn merge(s: &State) -> (Catalog, catalog::Metadata) {
             metadata.merge(data);
         }
     }
+    for key in &collisions {if let Some(id)=key.strip_prefix("track:"){merged.remove(id);}}
+    catalog::set_source_conflicts(collisions);
     metadata.finish();
     (merged, metadata)
 }
@@ -305,10 +340,13 @@ pub fn source_rows() -> Vec<(String, bool, String)> {
                 .get(&source.url)
                 .and_then(|v| parse_document(v).ok())
                 .map_or(0, |v| v.len());
-            let status = match s.errors.get(&source.url) {
+            let mut status = match s.errors.get(&source.url) {
                 Some(e) => format!("{total} замен · {e} · сохранён предыдущий снимок"),
                 None => format!("{total} замен"),
             };
+            let conflicts=s.data.get(&source.url).into_iter().flat_map(|d|d["sources"].as_array().into_iter().flatten())
+                .flat_map(|s|s["tracks"].as_object().into_iter().flatten()).filter(|(id,_)|catalog::blocked("track",id)).count();
+            if conflicts>0 {status.push_str(&format!(" · Конфликтов ID: {conflicts}, подмены отключены"));}
             (source.name.clone(), source.enabled, status)
         })
         .collect()
@@ -363,6 +401,16 @@ pub fn change_source(action: &str, index: usize, input: &str) -> Res<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn virtual_namespace_collision_is_quarantined_until_the_conflicting_source_is_disabled() {
+        let id="700000999000101";
+        let value=|artist:u64|serde_json::json!({"sources":[{"tracks":{(id):{"title":"Intro","artists":[{"id":artist,"name":"Singer"}]}},
+            "tracksStorages":[{"urlTemplate":"https://raw.githubusercontent.com/test/db/main/tracks/%%","trackIds":[{"id":id}]}]}]});
+        let mut state=State{sources:vec![Source{url:"a".into(),name:"A".into(),enabled:true},Source{url:"b".into(),name:"B".into(),enabled:true}],..State::default()};
+        state.data.insert("a".into(),value(1));state.data.insert("b".into(),value(2));
+        assert!(!merge(&state).0.contains_key(id));
+        state.sources[1].enabled=false;assert!(merge(&state).0.contains_key(id));
+    }
     #[test]
     fn custom_raw_is_public_https_only() {
         for u in [

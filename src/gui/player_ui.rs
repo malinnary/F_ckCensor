@@ -108,6 +108,8 @@ impl Ctx {
             }
         }
         let rev = yamusic_core::fkc::revision() as i32;
+        app.set_fkc_site_status(yamusic_core::fkc::bridge::status().into());
+        app.set_fkc_site_connected(yamusic_core::fkc::bridge::connected());
         if app.get_fkc_revision() != rev {
             app.set_fkc_revision(rev);
             let rows = yamusic_core::fkc::source_rows().into_iter().map(|(name, enabled, status)| FkcSource { name: name.into(), enabled, status: status.into() }).collect::<Vec<_>>();

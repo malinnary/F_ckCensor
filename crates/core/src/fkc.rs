@@ -13,9 +13,18 @@ use std::time::Duration;
 mod catalog;
 pub(crate) mod lookup;
 mod sources;
+pub mod local_likes;
+pub mod bridge;
 pub use catalog::lyrics;
 pub use catalog::{album_value, artist_releases, artist_value, patch_track, search_values};
 pub use sources::{change_source, revision, source_rows};
+
+pub fn is_virtual(sid: &str) -> bool {
+    catalog::virtual_id(sid)
+}
+pub fn is_unavailable(sid:&str)->bool {catalog::unavailable(sid)}
+pub fn id_conflict(sid:&str)->bool {catalog::blocked("track",sid)}
+pub fn album_conflict(id:&str)->bool {catalog::blocked("album",id)}
 
 pub fn source_name(sid: &str) -> String {
     replacement(sid).map(|r| r.source).unwrap_or_default()
@@ -269,6 +278,7 @@ pub fn init() {
 }
 
 pub fn replacement(sid: &str) -> Option<Replacement> {
+    if catalog::blocked("track",sid){return None;}
     CATALOG.get()?.read().ok()?.get(sid).cloned()
 }
 

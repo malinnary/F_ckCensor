@@ -462,6 +462,22 @@ impl Ctx {
 
 /// Привязать колбэки входа, аккаунта, настроек и скачивания списка.
 pub(super) fn bind(app: &App) {
+    app.on_fkc_site_action(|action| with_ctx(|c| {
+        if c.ui().global::<App>().get_fkc_site_busy(){return;}
+        c.ui().global::<App>().set_fkc_site_busy(true);
+        let uid=c.st.borrow().uid.clone();let action=action.to_string();
+        std::thread::spawn(move || {
+            let result=match action.as_str(){
+                "connect"=>yamusic_core::fkc::bridge::connect(sys::open_url),
+                "disconnect"=>yamusic_core::fkc::bridge::disconnect(),
+                _=>yamusic_core::fkc::bridge::sync(&uid),
+            };
+            let _=slint::invoke_from_event_loop(move || with_ctx(|c| {
+                c.ui().global::<App>().set_fkc_site_busy(false);c.sync_player();
+                let message:String=match result {Ok(())=>"Подключение сайта обновлено".into(),Err(e)=>e};c.toast(message);
+            }));
+        });
+    }));
     app.on_account_action(|id| with_ctx(|c| c.account_action(&id)));
     app.on_setting(|id| with_ctx(|c| c.setting(&id)));
     app.on_fkc_action(|action, index, input| with_ctx(|c| {

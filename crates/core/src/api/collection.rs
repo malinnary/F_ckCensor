@@ -41,7 +41,11 @@ impl Api {
 
     /// `count` — сколько плейлистов и альбомов на вкладке.
     pub fn collection(&self, uid: &str, count: u32) -> Res<Collection> {
-        let (likes_count, likes_preview) = self.collection_likes()?;
+        let (mut likes_count, mut likes_preview) = self.collection_likes()?;
+        if crate::fkc::local_likes::active(uid) {
+            let ids=crate::fkc::local_likes::canonical_ids(uid,self.liked_ids(uid)?)?;
+            likes_count=ids.len() as u64;likes_preview=self.tracks(&ids.into_iter().take(8).collect::<Vec<_>>())?;
+        }
         let top = self.get_raw("/personal/top/artists/month?count=5").unwrap_or_default();
         let pls = self.get_raw(&format!("/landing-blocks/collection/playlists-liked-and-playlists-created?count={count}")).unwrap_or_default();
         let albums = self.get_raw(&format!("/landing-blocks/collection/albums-liked-and-albums-presaved?count={count}")).unwrap_or_default();
@@ -198,15 +202,19 @@ impl Api {
     }
 
     pub fn liked_ids(&self, uid: &str) -> Res<Vec<String>> {
-        let v = self.get(&format!("/users/{uid}/likes/tracks"), &[])?;
-        Ok(v.pointer("/library/tracks")
+        crate::fkc::bridge::activate(uid);
+        let response = self.get(&format!("/users/{uid}/likes/tracks"), &[]);
+        let local = crate::fkc::local_likes::merged(uid,Vec::new())?;
+        let v = match response { Ok(v)=>v, Err(_) if !local.is_empty()=>return Ok(local), Err(e)=>return Err(e) };
+        let merged=crate::fkc::local_likes::merged(uid,v.pointer("/library/tracks")
             .and_then(|t| t.as_array())
             .map(|a| a.iter().filter_map(|x| s(x.get("id"))).collect())
-            .unwrap_or_default())
+            .unwrap_or_default())?;
+        Ok(crate::fkc::local_likes::expanded(uid,merged))
     }
 
     pub fn liked_tracks(&self, uid: &str) -> Res<Vec<Track>> {
-        let ids = self.liked_ids(uid)?;
+        let ids=crate::fkc::local_likes::canonical_ids(uid,self.liked_ids(uid)?)?;
         let mut tracks = self.tracks(&ids)?;
         let pos: std::collections::HashMap<&str, usize> = ids.iter().enumerate().map(|(i, id)| (id.as_str(), i)).collect();
         tracks.sort_by_key(|t| pos.get(t.id.as_str()).copied().unwrap_or(usize::MAX));
@@ -214,6 +222,12 @@ impl Api {
     }
 
     pub fn like(&self, uid: &str, track_full_id: &str, remove: bool) -> Res<()> {
+        let id=track_full_id.split(':').next().unwrap_or(track_full_id);
+        if crate::fkc::local_likes::handles(uid,id) {
+            crate::fkc::local_likes::set(uid,id,!remove)?;
+            crate::fkc::bridge::activate(uid);
+            return Ok(());
+        }
         let action = if remove { "remove" } else { "add-multiple" };
         self.send(self.req(Method::POST, &format!("/users/{uid}/likes/tracks/{action}")).form(&[("track-ids", track_full_id)]))
             .map(|_| ())

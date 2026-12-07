@@ -55,6 +55,7 @@ pub(super) struct Engine {
     // Запоминаем подтверждённые реакции, чтобы запоздалый список с сервера их не заменил.
     reaction_writes: HashMap<String, ReactionWrite>,
     reaction_seq: u64,
+    local_likes_revision:u64,
     pub(super) dislikes: Likes,
     notify: Notify,
     eq: Arc<EqParams>,
@@ -114,6 +115,7 @@ impl Engine {
             likes,
             reaction_writes: HashMap::new(),
             reaction_seq: 0,
+            local_likes_revision:0,
             dislikes: Default::default(),
             notify,
             eq,
@@ -241,6 +243,14 @@ impl Engine {
     }
 
     fn tick(&mut self) {
+        let revision=crate::fkc::local_likes::revision();
+        if revision!=self.local_likes_revision && !self.uid.is_empty() {
+            self.local_likes_revision=revision;
+            for (id,liked) in crate::fkc::local_likes::states(&self.uid) {
+                self.apply_local_like(&id,liked);
+            }
+            self.sync();(self.notify)();
+        }
         #[cfg(windows)]
         self.check_output();
         self.check_broken();
