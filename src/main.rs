@@ -76,13 +76,16 @@ fn main() -> Result<(), slint::PlatformError> {
     // Skia без видеокарты: память не зависит от драйвера (с OpenGL или D3D окно занимает
     // в 2–3 раза больше). Режим работы («Плавный» или «Лёгкий») меняет только анимации
     // и кэши и переключается на лету (gui::apply_mode).
+    let started = (|| {
     slint::BackendSelector::new().backend_name("winit".into()).renderer_name("skia-software".into()).select()?;
     // По app_id (Wayland) и WM_CLASS (X11) окружение находит .desktop и значок.
     #[cfg(target_os = "linux")]
     slint::set_xdg_app_id("yamusic-rs")?;
-    platform::update::cleanup();
     platform::sys::refresh_autostart();
     // Без трея на Linux спрятанное окно было бы не вернуть.
     let start_hidden = cfg!(windows) && std::env::args().any(|a| a == "--tray");
     gui::run(start_hidden)
+    })();
+    if after_update && started.is_err() { let _ = platform::update::rollback_current(); }
+    started
 }

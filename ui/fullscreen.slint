@@ -237,7 +237,7 @@ component Poster inherits Rectangle {
                 background: parent.color;
             }
         }
-        if App.fkc-current-source != "": FkcBadge { source: App.fkc-current-source; }
+        if App.fkc-current-source != "": FkcBadge { source: App.fkc-current-source; size: Theme.font-size-label-l; ink: #ffffff80; }
         if App.track-explicit: ExplicitMark { y: 0; size: 24px; ink: #ffffff80; }
     }
     ArtistLinks {

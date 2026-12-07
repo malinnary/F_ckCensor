@@ -216,7 +216,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     app.set_discord_on(cfg.discord_enabled);
     app.set_autostart(sys::autostart_enabled());
     app.set_check_updates(cfg.check_updates);
-    app.set_update_install_supported(cfg!(windows));
+    app.set_update_install_supported(cfg!(any(windows, target_os = "linux")));
     app.set_update_notify_only(cfg.update_notify_only);
     app.set_allow_explicit(cfg.allow_explicit);
     app.set_linux(cfg!(target_os = "linux"));
@@ -279,6 +279,10 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
 
     if !start_hidden {
         reveal(&ui);
+    }
+    // Удаляем прошлый бинарник только после запуска нового интерфейса и его цикла событий.
+    if std::env::args().any(|a| a == crate::platform::update::AFTER_UPDATE) {
+        slint::Timer::single_shot(std::time::Duration::from_secs(2), crate::platform::update::cleanup);
     }
     slint::run_event_loop_until_quit()?;
     player.leave();

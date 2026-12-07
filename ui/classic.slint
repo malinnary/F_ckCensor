@@ -213,7 +213,7 @@ export component ClassicPlayer inherits Rectangle {
                 App.open-current-album();
             }
         }
-        if App.fkc-current-source != "": FkcBadge { x: root.text-x + title.width + version.width + 4px; y: 4px; source: App.fkc-current-source; }
+        if App.fkc-current-source != "": FkcBadge { x: root.text-x + title.width + version.width + 4px; y: 4px; source: App.fkc-current-source; ink: Classic.gray; }
         version := ClassicLabel {
             visible: App.track-version != "";
             x: root.text-x + title.width;

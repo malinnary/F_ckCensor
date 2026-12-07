@@ -47,7 +47,7 @@ export component ClassicMini inherits Rectangle {
         radius: 4px;
         source: App.cover-big.width > 0 ? App.cover-big : App.cover;
     }
-    if with-text && App.fkc-current-source != "": FkcBadge { x: root.width - 32px; y: root.mid - 75px; source: App.fkc-current-source; }
+    if with-text && App.fkc-current-source != "": FkcBadge { x: root.width - 32px; y: root.mid - 75px; source: App.fkc-current-source; ink: Classic.gray; }
     if with-text: Text {
         x: 12px;
         y: root.mid - 75px;

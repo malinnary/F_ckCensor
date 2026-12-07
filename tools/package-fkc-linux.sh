@@ -52,4 +52,7 @@ Arch/Omarchy:
 Исходники и лицензия GPL-3.0-only: https://github.com/malinnary/F_ckCensor/tree/rust-client
 EOF
 tar -czf "$out/$name.tar.gz" -C "$stage" "$name"
+if [[ $platform == ubuntu22 ]]; then
+    install -m 755 "$binary" "$out/yamusic-rs-linux-$arch"
+fi
 printf '%s\n' "$out/$name.tar.gz"

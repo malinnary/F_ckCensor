@@ -481,7 +481,7 @@ export component FeedTrack inherits Rectangle {
             font-size: 14px;
             color: Classic.gray;
         }
-        if item.fkc-source != "": FkcBadge { source: item.fkc-source; }
+        if item.fkc-source != "": FkcBadge { source: item.fkc-source; ink: Classic.gray; }
         if item.explicit: Rectangle {
             width: 19px;
             ExplicitMark { x: 8px; }

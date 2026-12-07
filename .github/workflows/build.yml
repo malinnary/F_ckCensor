@@ -85,7 +85,7 @@ jobs:
           test -f "$sandbox/home/.local/share/applications/yamusic-rs-fkc.desktop"
           git archive --format=tar.gz --prefix=yamusic-rs-fkc-source/ HEAD > target/fkc-dist/yamusic-rs-fkc-source.tar.gz
           cd target/fkc-dist
-          sha256sum *.tar.gz > SHA256SUMS
+          sha256sum *.tar.gz yamusic-rs-linux-* > SHA256SUMS
       - uses: actions/upload-artifact@v7
         with:
           name: fkc-linux-x86_64

@@ -25,16 +25,13 @@ pub struct Release {
     pub version: String,
     /// Страница релиза на GitHub (или ссылка на APK для Android).
     pub page: String,
-    /// Exe: адрес, размер и SHA-256. Нет — обновить можно только руками.
-    pub exe: Option<(String, u64, String)>,
+    /// Бинарник текущей платформы: адрес, размер и SHA-256.
+    pub binary: Option<(String, u64, String)>,
 }
 
 /// Страница GitHub со всеми изменениями между запущенной версией и новой.
 pub fn changes_url(app: AppInfo<'_>, version: &str) -> String {
-    let current = if app.repository.trim_end_matches('/') == "https://github.com/SpolzerMod/yamusic-rs" {
-        app.version.split('+').next().unwrap_or(app.version)
-    } else { app.version };
-    format!("{}/compare/v{current}...v{version}", app.repository)
+    format!("{}/compare/v{}...v{version}", app.repository, app.version)
 }
 
 /// HTTP-клиент с обязательным для GitHub API заголовком User-Agent.
@@ -111,6 +108,10 @@ pub fn check(app: AppInfo<'_>) -> Result<Option<Release>, String> {
         return Err(format!("GitHub: HTTP {}", resp.status()));
     }
     let v: serde_json::Value = resp.json().map_err(|e| e.to_string())?;
+    parse_release(app, &v, std::env::consts::OS, std::env::consts::ARCH)
+}
+
+fn parse_release(app: AppInfo<'_>, v: &serde_json::Value, os: &str, arch: &str) -> Result<Option<Release>, String> {
     let tag = v.get("tag_name").and_then(|t| t.as_str()).ok_or("в релизе нет версии")?;
     let (Some(latest), Some(current)) = (parse_version(tag), parse_version(app.version)) else {
         return Err(format!("непонятная версия {tag}"));
@@ -118,16 +119,20 @@ pub fn check(app: AppInfo<'_>) -> Result<Option<Release>, String> {
     if latest <= current {
         return Ok(None);
     }
-    let exe_asset = format!("{}.exe", app.name);
+    let binary_name = match (os, arch) {
+        ("windows", "x86_64") => Some(format!("{}.exe", app.name)),
+        ("linux", "x86_64" | "aarch64") => Some(format!("{}-linux-{arch}", app.name)),
+        _ => None,
+    };
     let apk_asset = format!("{}-arm64-v8a.apk", app.name);
-    // На Linux exe не нужен: новый пакет ставится со страницы релиза.
-    let assets = v.get("assets").and_then(|a| a.as_array()).filter(|_| cfg!(windows));
-    let exe = assets.and_then(|assets| {
-        let a = assets.iter().find(|a| a.get("name").and_then(|n| n.as_str()) == Some(exe_asset.as_str()))?;
-        let url = a.get("browser_download_url")?.as_str()?.to_string();
-        let size = a.get("size")?.as_u64()?;
-        let sha = a.get("digest")?.as_str()?.strip_prefix("sha256:")?.to_ascii_lowercase();
-        Some((url, size, sha))
+    let binary = binary_name.and_then(|name| {
+        let asset = v.get("assets")?.as_array()?.iter().find(|a| a.get("name").and_then(|n| n.as_str()).is_some_and(|n| n == name))?;
+        let url = asset.get("browser_download_url")?.as_str()?;
+        if !url.starts_with(&format!("{}/releases/download/", app.repository)) { return None; }
+        let size = asset.get("size")?.as_u64()?;
+        let sha = asset.get("digest")?.as_str()?.strip_prefix("sha256:")?.to_ascii_lowercase();
+        if size == 0 || size > 256 * 1024 * 1024 || sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) { return None; }
+        Some((url.to_string(), size, sha))
     });
     let apk = v
         .get("assets")
@@ -141,14 +146,33 @@ pub fn check(app: AppInfo<'_>) -> Result<Option<Release>, String> {
         page: apk
             .or_else(|| v.get("html_url").and_then(|u| u.as_str()))
             .and_then(crate::api::client::browser_url)
+            .filter(|url| url.starts_with(&format!("{}/releases/", app.repository)))
             .unwrap_or_else(|| app.repository.to_string()),
-        exe,
+        binary,
     }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selects_only_matching_platform_and_repository_with_checksum() {
+        let app = AppInfo {name:"yamusic-rs",version:"1.2.0+fkc.2",repository:"https://github.com/malinnary/F_ckCensor"};
+        let asset = |name: &str| serde_json::json!({"name":name,"size":100,"digest":format!("sha256:{}","a".repeat(64)),
+            "browser_download_url":format!("{}/releases/download/v1.2.0%2Bfkc.3/{name}",app.repository)});
+        let mut release=serde_json::json!({"tag_name":"v1.2.0+fkc.3","html_url":format!("{}/releases/tag/v1.2.0%2Bfkc.3",app.repository),
+            "assets":[asset("yamusic-rs.exe"),asset("yamusic-rs-linux-x86_64")]});
+        assert!(parse_release(app,&release,"windows","x86_64").unwrap().unwrap().binary.unwrap().0.ends_with(".exe"));
+        assert!(parse_release(app,&release,"linux","x86_64").unwrap().unwrap().binary.unwrap().0.ends_with("linux-x86_64"));
+        assert!(parse_release(app,&release,"linux","aarch64").unwrap().unwrap().binary.is_none());
+        release["assets"][1]["browser_download_url"]=serde_json::json!("https://github.com/other/client/releases/download/v1/file");
+        assert!(parse_release(app,&release,"linux","x86_64").unwrap().unwrap().binary.is_none());
+        release["assets"][0]["digest"]=serde_json::json!("sha256:broken");
+        assert!(parse_release(app,&release,"windows","x86_64").unwrap().unwrap().binary.is_none());
+        release["tag_name"]=serde_json::json!("v1.2.0+fkc.2");
+        assert!(parse_release(app,&release,"linux","x86_64").unwrap().is_none());
+    }
 
     #[test]
     fn versions() {
@@ -164,9 +188,9 @@ mod tests {
     }
 
     #[test]
-    fn upstream_changes_use_the_real_base_tag() {
-        let app = AppInfo { name:"yamusic-rs", version:"1.2.0+fkc.1", repository:"https://github.com/SpolzerMod/yamusic-rs" };
-        assert_eq!(changes_url(app,"1.2.1"),"https://github.com/SpolzerMod/yamusic-rs/compare/v1.2.0...v1.2.1");
+    fn fork_changes_keep_the_mod_revision() {
+        let app = AppInfo { name:"yamusic-rs", version:"1.2.0+fkc.1", repository:"https://github.com/malinnary/F_ckCensor" };
+        assert_eq!(changes_url(app,"1.2.1"),"https://github.com/malinnary/F_ckCensor/compare/v1.2.0+fkc.1...v1.2.1");
     }
 
     #[test]
