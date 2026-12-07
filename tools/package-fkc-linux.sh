@@ -7,7 +7,10 @@ out=${2:-$root/target/fkc-dist}
 version=$("$binary" --version | awk '{print $NF}')
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+\+fkc\.[0-9]+$ ]] || { echo "Неожиданная версия: $version" >&2; exit 1; }
 arch=$(uname -m)
-name="yamusic-rs-fkc-${version/+/-}-linux-$arch"
+platform=${FKC_PACKAGE_PLATFORM:-ubuntu22}
+case "$platform" in ubuntu22|arch) ;; *) echo "Неизвестная платформа: $platform" >&2; exit 1 ;; esac
+name="yamusic-rs-fkc-${version/+/-}-linux-$arch-$platform"
+glibc=$(objdump -T "$binary" | sed -n 's/.*(GLIBC_\([^)]*\)).*/\1/p' | sort -Vu | tail -n 1)
 mkdir -p "$out"
 out=$(realpath -- "$out")
 stage=$(mktemp -d)
@@ -36,7 +39,7 @@ cat > "$folder/INSTALL.txt" <<EOF
 Приложение появится в меню; команда запуска: ~/.local/bin/yamusic-rs-fkc
 Полная инструкция: FKC-LINUX.md.
 
-Сборка: Ubuntu 22.04, x86_64, glibc 2.35 и новее.
+Сборка: $platform, $arch, glibc $glibc и новее.
 Нужны системные ALSA, Fontconfig, FreeType, libstdc++, X11/Wayland и xkbcommon.
 Ubuntu/Debian:
  sudo apt install libasound2 libfontconfig1 libfreetype6 libx11-6 libx11-xcb1 libxcursor1 libxi6 libxrandr2 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libwayland-cursor0 xdg-utils
