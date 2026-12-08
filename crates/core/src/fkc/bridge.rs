@@ -81,7 +81,8 @@ pub fn sync(uid: &str) -> Res<()> {
 pub fn report(t: &crate::api::Track) -> Res<String> {
     let uid=UID.lock().unwrap().clone();let sid=local_likes::source_id(&uid,&t.id);
     if !sid.chars().all(|c|c.is_ascii_digit()){return Err("Для репорта нужна исходная запись Яндекса. Обновите синхронизацию с сайтом.".into());}
-    let r=rpc("desktopReport",json!({"source_id":sid,"title":t.title,"artist":t.artists,"album_id":t.album_id}))?;
+    let bearer=token();
+    let r=post("/api/desktop/report",&json!({"source_id":sid,"title":t.title,"artist":t.artists,"album_id":t.album_id}),bearer.as_deref())?;
     Ok(r["message"].as_str().unwrap_or("Репорт отправлен").into())
 }
 pub fn rebuild(uid: &str) -> Res<String> {
