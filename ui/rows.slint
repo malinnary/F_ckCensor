@@ -45,7 +45,7 @@ export component TrackRow inherits TouchArea {
     animate emphasis { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
     in property <color> background: Theme.surface-color-primary-enabled-list;
     mouse-cursor: MouseCursor.pointer;
-    clicked => { root.play(); }
+    clicked => { if item.available { root.play(); } }
     Rectangle {
         border-radius: Theme.radius-size-s;
         background: root.background.transparentize(1 - root.emphasis);
@@ -58,7 +58,7 @@ export component TrackRow inherits TouchArea {
         radius: Theme.radius-size-xs;
         source: item.cover;
         Rectangle {
-            visible: root.emphasis > 0;
+            visible: root.emphasis > 0 && item.available;
             background: Theme.surface-color-primary-enabled-entity.transparentize(1 - 0.8 * root.emphasis);
             Rectangle { background: Theme.surface-color-primary-enabled-list.transparentize(1 - root.emphasis); }
         }
@@ -73,14 +73,14 @@ export component TrackRow inherits TouchArea {
                     ? "M9 7.875H11.25V16.125H9ZM12.75 7.875H15V16.125H12.75Z"
                     : "M9.75 12V7.875H10.3125C10.3125 7.875 13.125 10.4062 16.5 11.7188V12.2812C13.125 13.5938 10.3125 16.125 10.3125 16.125H9.75Z");
             fill: #fff.transparentize(1 - root.emphasis);
-            visible: root.emphasis > 0;
+            visible: root.emphasis > 0 && item.available;
             transform-scale: play-area.has-hover ? 1.05 : 1;
             animate transform-scale { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
         }
         play-area := TouchArea {
             width: 24px; height: 24px;
             mouse-cursor: MouseCursor.pointer;
-            clicked => { root.play(); }
+            clicked => { if item.available { root.play(); } }
         }
     }
     HorizontalLayout {
@@ -96,10 +96,10 @@ export component TrackRow inherits TouchArea {
             horizontal-stretch: 0;
             font-size: Theme.font-size-label-m;
             font-weight: 500;
-            color: current ? Theme.controls-color-primary-text-hovered : Theme.controls-color-primary-text-enabled-variant;
+            color: !item.available ? Theme.controls-color-primary-text-enabled : current ? Theme.controls-color-primary-text-hovered : Theme.controls-color-primary-text-enabled-variant;
             clicked => {
                 if root.block == "" {
-                    root.play();
+                    if item.available { root.play(); }
                 } else if root.open-card {
                     App.row-open-track(root.block, root.index);
                 } else {
@@ -121,7 +121,7 @@ export component TrackRow inherits TouchArea {
             font-size: Theme.font-size-label-m;
             font-weight: 500;
             color: Theme.controls-color-primary-text-enabled;
-            clicked => { root.play(); }
+            clicked => { if item.available { root.play(); } }
         }
         if item.fkc-source != "": FkcBadge { source: item.fkc-source; }
         if item.explicit: ExplicitMark { y: -1px; }
@@ -137,7 +137,7 @@ export component TrackRow inherits TouchArea {
         font-size: Theme.font-size-label-m;
         font-weight: 500;
         color: item.soon ? Theme.controls-color-primary-default-enabled : Theme.controls-color-primary-text-enabled;
-        clicked => { root.play(); }
+        clicked => { if item.available { root.play(); } }
     }
     if item.date == "" && (item.artist-names.length == 0 || root.block == ""): Label {
         x: 60px;
@@ -148,7 +148,7 @@ export component TrackRow inherits TouchArea {
         font-size: Theme.font-size-label-m;
         font-weight: 500;
         color: Theme.controls-color-primary-text-enabled;
-        clicked => { root.play(); }
+        clicked => { if item.available { root.play(); } }
     }
     if item.date == "" && item.artist-names.length > 0 && root.block != "": ArtistLinks {
         x: 60px;

@@ -386,6 +386,10 @@ impl Ctx {
 
     /// Скачать один трек в папку загрузок.
     pub(super) fn download_track(self: &Rc<Self>, t: Track) {
+        if t.unrestored {
+            self.toast("Этот трек ещё не восстановлен");
+            return;
+        }
         let Some(net) = self.st.borrow().net.clone() else { return };
         let api = net.api.clone();
         let dir = music_dir(&self.st.borrow().cfg);
@@ -410,6 +414,7 @@ impl Ctx {
     }
 
     fn download_tracks(self: &Rc<Self>, folder: std::path::PathBuf, naming: Naming, tracks: Vec<Track>) {
+        let tracks: Vec<_> = tracks.into_iter().filter(|t| !t.unrestored).collect();
         if tracks.is_empty() {
             return;
         }

@@ -90,17 +90,17 @@ impl Ctx {
 
     fn track_item(&self, t: &Track) -> TrackItem {
         TrackItem {
-            fkc_source: yamusic_core::fkc::source_name(&t.id).into(),
+            fkc_source: t.fkc_replacement.as_ref().map(|r|r.source.clone()).unwrap_or_default().into(),
             id: t.id.as_str().into(),
             title: t.title.clone().into(),
-            version: t.version.clone().into(),
+            version: if t.unrestored {"Ещё не восстановлен".into()} else {t.version.clone().into()},
             artists: t.artists.clone().into(),
             album: t.album_title.clone().into(),
             duration: if self.ui().global::<App>().get_classic() { classic::m_ss(t.duration_ms / 1000) } else { mm_ss(t.duration_ms) }.into(),
             cover: Image::default(),
             explicit: t.explicit,
             best: t.best,
-            available: true,
+            available: !t.unrestored,
             artist_names: ModelRc::from(Rc::new(VecModel::from(
                 t.artist_list.iter().map(|a| SharedString::from(a.name.as_str())).collect::<Vec<_>>(),
             ))),

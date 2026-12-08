@@ -45,11 +45,15 @@ impl Ctx {
         self.open_menu_for(t, x, y, false);
     }
 
-    pub(super) fn open_menu_for(self: &Rc<Self>, t: Track, x: f32, y: f32, below: bool) {
+    pub(super) fn open_menu_for(self: &Rc<Self>, mut t: Track, x: f32, y: f32, below: bool) {
         let ui = self.ui();
         let icons = ui.global::<Icons>();
         let liked = self.player.is_liked(&t.id);
         let current = self.player.state().track.is_some_and(|c| c.id == t.id);
+        if current {
+            let playing=self.player.state();
+            if !playing.loading {if let Some(active)=playing.track {t.fkc_replacement=active.fkc_replacement;}}
+        }
         let classic = ui.global::<App>().get_classic();
         let mut items = vec![
             self.menu_entry("like", if liked { "Удалить из «Мне нравится»" } else { "Нравится" }, if liked { icons.get_m_liked() } else { icons.get_m_like() }, false),
@@ -59,8 +63,8 @@ impl Ctx {
             self.menu_entry("next", "Играть следующим", icons.get_m_play_next(), false),
             self.menu_entry("last", "Добавить в конец очереди", icons.get_m_play_last(), false),
         ];
-        if !t.is_episode() && !t.is_chapter() {
-            items.push(self.menu_entry("fkc-report","Сообщить о цензуре",icons.get_m_dislike(),false));
+        if !t.is_episode() && !t.is_chapter() && !t.unrestored {
+            items.push(self.menu_entry("fkc-report",yamusic_core::fkc::bridge::report_label(&t),icons.get_m_dislike(),false));
         }
         // Дизлайк снимается из меню любого трека, например в «Моих дизлайках» (#127).
         let disliked = if current { self.player.state().disliked } else { self.player.is_disliked(&t.id) };
@@ -98,6 +102,7 @@ impl Ctx {
             let place = if below { classic::Place::Row } else { classic::Place::Player };
             classic::track_menu(&mut items, &t, place, liked, removable);
         }
+        if t.unrestored {items.retain(|m|!matches!(m.id.as_str(),"download"|"trailer"|"vibe"|"next"|"last"|"playlist"));}
         self.st.borrow_mut().menu.track = Some(t);
         self.show_menu(items, x, y, below);
         self.load_menu_playlists();
@@ -254,6 +259,7 @@ impl Ctx {
                 self.menu_entry("artist-dislike", "Не нравится", icons.get_m_dislike(), false)
             },
             self.menu_entry("artist-share", "Поделиться", icons.get_m_share(), false),
+            self.menu_entry("artist-discography", "Сообщить о неполной дискографии", icons.get_m_complain(), false),
         ];
         let below = ui.global::<App>().get_classic();
         self.show_menu(items, x, y, below);
@@ -297,7 +303,7 @@ impl Ctx {
     pub(super) fn show_menu(&self, items: Vec<MenuEntry>, x: f32, y: f32, below: bool) {
         let ui = self.ui();
         let app = ui.global::<App>();
-        app.set_menu_width(275.0);
+        app.set_menu_width(if items.iter().any(|m|m.id=="artist-discography"){365.0}else{275.0});
         app.set_menu_themed(app.get_page() != Page::Wave && !app.get_fullscreen());
         let items = if app.get_classic() { classic::menu(items) } else { items };
         app.set_menu_below(below);
@@ -389,6 +395,12 @@ impl Ctx {
         if let Some(rest) = id.strip_prefix("artist-") {
             let Some((aid, name)) = self.current_artist() else { return };
             match rest {
+                "discography" => {
+                    std::thread::spawn(move || {
+                        let result=yamusic_core::fkc::bridge::report_discography(&aid,&name);
+                        let _=slint::invoke_from_event_loop(move || with_ctx(|c|c.toast(result.unwrap_or_else(|e|e))));
+                    });
+                }
                 "vibe" => {
                     self.player.send(Cmd::Wave(Source::Seed { station: target::artist(&aid), header: "Моя волна по исполнителю".into(), title: name }));
                     self.start();

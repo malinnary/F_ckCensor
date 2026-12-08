@@ -589,7 +589,7 @@ impl Engine {
                 self.fetch_batch_with(true);
             }
             Cmd::PlayList { source, tracks, start, after } => {
-                if tracks.is_empty() {
+                if tracks.is_empty() || tracks.iter().all(|t|t.unrestored) {
                     return;
                 }
                 if !crate::api::allow_explicit() && tracks.iter().all(|t| t.explicit) {
@@ -616,7 +616,7 @@ impl Engine {
             }
             Cmd::Repeat(r) => self.q.repeat = r,
             Cmd::Enqueue { tracks, next } => {
-                self.q.enqueue(tracks, next);
+                self.q.enqueue(tracks.into_iter().filter(|t|!t.unrestored).collect(), next);
                 if next {
                     self.prefetch = None;
                     if self.loaded {

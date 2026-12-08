@@ -101,7 +101,7 @@ export component ClassicTrack inherits Rectangle {
 
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
-        clicked => { root.play(); }
+        clicked => { if root.item.available { root.play(); } }
         pointer-event(e) => {
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
                 App.row-menu(root.block, root.index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
@@ -124,7 +124,7 @@ export component ClassicTrack inherits Rectangle {
     if numbered && (hot || current): Rectangle {
         x: 0.8px;
         width: 40px;
-        if root.hot: PlayBadge { pause: root.current && App.playing; }
+        if root.hot && root.item.available: PlayBadge { pause: root.current && App.playing; }
         if !root.hot: PlayingDot { }
     }
     if !numbered: Rectangle {
@@ -141,7 +141,7 @@ export component ClassicTrack inherits Rectangle {
         if root.hot || root.current: Rectangle {
             border-radius: 4px;
             background: #222222cc;
-            if root.hot: PlayBadge { pause: root.current && App.playing; }
+            if root.hot && root.item.available: PlayBadge { pause: root.current && App.playing; }
             if !root.hot: PlayingDot { }
         }
     }

@@ -98,6 +98,12 @@ impl QueueState {
     }
 
     pub fn prepare_play_list(&mut self, tracks: Vec<Track>, start: usize, after: After) {
+        let wanted=start.min(tracks.len().saturating_sub(1));
+        let selected=tracks.iter().enumerate().skip(wanted).find(|(_,t)|!t.unrestored)
+            .or_else(||tracks.iter().enumerate().find(|(_,t)|!t.unrestored)).map(|(i,_)|i).unwrap_or(0);
+        let start=tracks[..selected].iter().filter(|t|!t.unrestored).count();
+        let tracks:Vec<_>=tracks.into_iter().filter(|t|!t.unrestored).collect();
+        if tracks.is_empty(){return;}
         let start = start.min(tracks.len() - 1);
         let mut order: Vec<Track> = tracks.clone();
         order.rotate_left(start);
@@ -255,5 +261,23 @@ impl QueueState {
             .chain(self.history.iter())
             .find(|w| w.id == track_id && !w.batch_id.is_empty())
             .cloned()
+    }
+}
+
+#[cfg(test)]
+mod unrestored_tests {
+    use super::*;
+    fn track(id:u32,unrestored:bool)->Track {
+        let mut track=crate::api::parse_track(&serde_json::json!({"id":id,"title":"Track"})).unwrap();
+        track.unrestored=unrestored;track
+    }
+    #[test]
+    fn placeholders_are_not_queued_and_selection_keeps_original_position() {
+        let mut q=QueueState::default();
+        q.prepare_play_list(vec![track(1,true),track(2,false),track(3,true),track(4,false)],2,After::Loop);
+        assert_eq!(q.queue.iter().map(|t|t.id.as_str()).collect::<Vec<_>>(),vec!["4","2"]);
+        assert_eq!(q.list.unwrap().all.len(),2);
+        let mut q=QueueState::default();q.prepare_play_list(vec![track(1,true)],0,After::Loop);
+        assert!(q.queue.is_empty());
     }
 }

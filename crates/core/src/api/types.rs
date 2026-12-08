@@ -65,6 +65,10 @@ pub(super) struct PlaylistSlot {
 
 #[derive(Clone, Debug)]
 pub struct Track {
+    /// Explicit placeholder in a reviewed, partially restored album. Never playable.
+    pub unrestored: bool,
+    /// Snapshot of the selected replacement, including the precise audio revision URL.
+    pub fkc_replacement: Option<Box<crate::fkc::Replacement>>,
     /// Ревизия и серверная позиция строки, выбранной пользователем.
     pub(super) playlist_slot: Option<Box<PlaylistSlot>>,
     pub id: String,
@@ -1222,7 +1226,11 @@ mod tests {
 }
 
 fn parse_track_with_replacement(v: &Value, replacement: Option<crate::fkc::Replacement>) -> Option<Track> {
-    if v.get("available").and_then(|x| x.as_bool()) == Some(false) && replacement.is_none() {
+    let unrestored=replacement.is_none() && v.pointer("/__fckCensor/unrestored")==Some(&serde_json::json!(true))
+        && v.pointer("/__fckCensor/virtual")==Some(&serde_json::json!(true))
+        && s(v.get("id")).and_then(|id|id.parse::<u64>().ok()).is_some_and(|id|id>=500_000_000_000_000)
+        && v["available"]==false;
+    if v.get("available").and_then(|x| x.as_bool()) == Some(false) && replacement.is_none() && !unrestored {
         return None;
     }
     let id = s(v.get("id"))?;
@@ -1235,6 +1243,8 @@ fn parse_track_with_replacement(v: &Value, replacement: Option<crate::fkc::Repla
     let li = v.get("lyricsInfo");
     let flag = |k: &str| li.and_then(|l| l.get(k)).and_then(|x| x.as_bool()).unwrap_or(false);
     Some(Track {
+        unrestored,
+        fkc_replacement: replacement.clone().map(Box::new),
         playlist_slot: None,
         id,
         album_id: album.and_then(|a| s(a.get("id"))),
@@ -1267,6 +1277,19 @@ fn parse_track_with_replacement(v: &Value, replacement: Option<crate::fkc::Repla
 mod fkc_regression {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn only_explicit_virtual_placeholders_survive_without_audio() {
+        let value=json!({"id":"800000000000123","title":"Waiting","available":false,"artists":[{"id":42,"name":"Artist"}],"__fckCensor":{"virtual":true,"unrestored":true}});
+        let track=parse_track_with_replacement(&value,None).unwrap();
+        assert!(track.unrestored);assert!(track.fkc_replacement.is_none());assert_eq!(track.title,"Waiting");
+        let mut ordinary=value.clone();ordinary["id"]=json!(123);
+        assert!(parse_track_with_replacement(&ordinary,None).is_none());
+        ordinary=value.clone();ordinary["__fckCensor"]=json!({"virtual":true});
+        assert!(parse_track_with_replacement(&ordinary,None).is_none());
+        let replacement=crate::fkc::Replacement{url:"https://example.test/ready".into(),source:"Test base".into(),title:None,duration_ms:None};
+        let ready=parse_track_with_replacement(&value,Some(replacement)).unwrap();
+        assert!(!ready.unrestored);assert_eq!(ready.fkc_replacement.unwrap().source,"Test base");
+    }
     #[test]
     fn unavailable_track_returns_only_with_exact_replacement_and_keeps_artist() {
         let value = json!({"id":117074345,"title":"Улицы не спят","available":false,"durationMs":158000,"artists":[{"id":1,"name":"Блинк"}]});

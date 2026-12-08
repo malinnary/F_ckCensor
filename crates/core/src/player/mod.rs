@@ -160,7 +160,7 @@ impl PrefetchKey {
     }
 }
 
-type Audio = (Arc<Buf>, Decoded, String, String);
+type Audio = (Arc<Buf>, Decoded, String, String, Option<crate::fkc::Replacement>);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Reaction {

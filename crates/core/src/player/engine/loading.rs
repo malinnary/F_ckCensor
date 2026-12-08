@@ -23,12 +23,13 @@ pub(super) fn load_track(api: &Api, t: &Track, quality: u8) -> Res<Audio> {
 }
 
 fn open_track(api: &Api, t: &Track, link: StreamUrl) -> Res<Audio> {
+    let replacement=link.replacement_snapshot();
     let expect_flac = link.expects_flac();
     let (first, format, fkc_source) = (api.open_from(&link.url, 0)?, link.format.clone(), link.fkc_source.clone());
     let (again, id) = (api.clone(), t.id.clone());
     let buf = Buf::download(first, move |from| again.open_from(&again.stream_again(&id, &link)?, from))?;
     let dec = Decoded::open_stream(buf.reader(), expect_flac).map_err(|e| format!("не удалось декодировать: {e}"))?;
-    Ok((buf, dec, format, fkc_source))
+    Ok((buf, dec, format, fkc_source, replacement))
 }
 
 impl Engine {
@@ -99,7 +100,9 @@ impl Engine {
         });
     }
 
-    pub(super) fn play_loaded(&mut self, (buf, src, format, fkc_source): Audio) {
+    pub(super) fn play_loaded(&mut self, (buf, src, format, fkc_source, replacement): Audio) {
+        if let Some(t)=self.q.current.as_mut(){t.fkc_replacement=replacement.clone().map(Box::new);}
+        if let Some(t)=self.sh().track.as_mut(){t.fkc_replacement=replacement.map(Box::new);}
         let Some(t) = self.q.current.clone() else { return };
         if !self.ensure_audio() {
             self.error("Не найдено аудиоустройство");

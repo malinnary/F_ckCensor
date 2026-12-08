@@ -82,11 +82,40 @@ pub fn report(t: &crate::api::Track) -> Res<String> {
     let uid=UID.lock().unwrap().clone();let sid=local_likes::source_id(&uid,&t.id);
     if !sid.chars().all(|c|c.is_ascii_digit()){return Err("Для репорта нужна исходная запись Яндекса. Обновите синхронизацию с сайтом.".into());}
     let bearer=token();
-    let r=post("/api/desktop/report",&json!({"source_id":sid,"title":t.title,"artist":t.artists,"album_id":t.album_id}),bearer.as_deref())?;
+    let r=post("/api/desktop/report",&report_payload(t,&sid),bearer.as_deref())?;
     Ok(r["message"].as_str().unwrap_or("Репорт отправлен").into())
+}
+pub fn report_label(t:&crate::api::Track) -> &'static str {
+    if t.fkc_replacement.is_some(){"Замена содержит цензуру"}else{"Сообщить о цензуре"}
+}
+fn report_payload(t:&crate::api::Track,sid:&str)->Value {
+    let replacement=t.fkc_replacement.as_ref();
+    json!({"source_id":sid,"title":t.title,"artist":t.artists,"album_id":t.album_id,
+        "kind":if replacement.is_some(){"replacement"}else{"original"},
+        "replacement_url":replacement.map(|r|r.url.as_str()),"replacement_source":replacement.map(|r|r.source.as_str())})
+}
+pub fn report_discography(id:&str,name:&str) -> Res<String> {
+    let bearer=token();
+    let value=post("/api/desktop/discography",&json!({"artist_id":id,"artist":name}),bearer.as_deref())?;
+    Ok(value["message"].as_str().unwrap_or("Заявка на проверку дискографии создана").into())
 }
 pub fn rebuild(uid: &str) -> Res<String> {
     sync(uid)?;
     let r=rpc("desktopRebuild",json!({"uid":uid}))?;
     Ok(r["message"].as_str().unwrap_or("Пересборка запланирована").into())
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+    #[test]
+    fn replacement_report_keeps_exact_revision_and_original_reports_have_no_source() {
+        let mut track=crate::api::parse_track(&json!({"id":42,"title":"Track","artists":[{"id":7,"name":"Artist"}]})).unwrap();
+        assert_eq!(report_label(&track),"Сообщить о цензуре");
+        assert_eq!(report_payload(&track,"42")["kind"],"original");
+        track.fkc_replacement=Some(Box::new(crate::fkc::Replacement{url:"https://example.test/audio?v=old".into(),source:"Chosen base".into(),title:None,duration_ms:None}));
+        let payload=report_payload(&track,"42");assert_eq!(payload["kind"],"replacement");
+        assert_eq!(payload["replacement_url"],"https://example.test/audio?v=old");
+        assert_eq!(payload["replacement_source"],"Chosen base");assert_eq!(report_label(&track),"Замена содержит цензуру");
+    }
 }

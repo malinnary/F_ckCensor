@@ -209,6 +209,11 @@ pub struct StreamUrl {
 }
 
 impl StreamUrl {
+    pub(crate) fn replacement_snapshot(&self) -> Option<crate::fkc::Replacement> {
+        matches!(&self.again,Again::Replacement).then(||crate::fkc::Replacement {
+            url:self.url.clone(),source:self.fkc_source.clone(),title:None,duration_ms:None,
+        })
+    }
     pub(crate) fn expects_flac(&self) -> bool {
         let codec = match &self.again {
             Again::Replacement => return false,
